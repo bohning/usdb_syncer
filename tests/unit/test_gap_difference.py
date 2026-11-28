@@ -130,10 +130,6 @@ def test_gap_difference_column_hides_zero_or_unavailable_values(
     assert Column.GAP_DIFFERENCE.cell_display_data(song) == ""
 
 
-def test_gap_difference_column_precedes_the_stretched_last_column() -> None:
-    assert Column.GAP_DIFFERENCE.index() < Column.DOWNLOAD_STATUS.index()
-
-
 def test_gap_difference_sort_uses_absolute_difference_descending(
     song: UsdbSong,
 ) -> None:

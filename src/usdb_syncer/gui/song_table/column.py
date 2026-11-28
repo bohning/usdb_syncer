@@ -124,9 +124,8 @@ class Column(ColumnBase, enum.Enum):
     VIDEO = ColumnValue("Video", False, Icon.VIDEO, MIN_COLUMN_WIDTH, db.SongOrder.VIDEO)
     COVER = ColumnValue("Cover", False, Icon.COVER, MIN_COLUMN_WIDTH, db.SongOrder.COVER)
     BACKGROUND = ColumnValue("Background", False, Icon.BACKGROUND, MIN_COLUMN_WIDTH, db.SongOrder.BACKGROUND)
-    # Keep GAP Difference before Status: the last visible header section is stretched.
-    GAP_DIFFERENCE = ColumnValue("GAP Difference", True, Icon.CHANGES, None, db.SongOrder.GAP_DIFFERENCE)
     DOWNLOAD_STATUS = ColumnValue("Status", True, Icon.DOWNLOAD, None, db.SongOrder.STATUS)
+    GAP_DIFFERENCE = ColumnValue("GAP Difference", True, Icon.CHANGES, None, db.SongOrder.GAP_DIFFERENCE)
     # fmt: on
 
     def val(self) -> ColumnValue:
