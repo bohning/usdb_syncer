@@ -24,6 +24,12 @@ from usdb_syncer.gui.song_table.column import (
     ColumnBase,
     CustomColumn,
 )
+from usdb_syncer.gui.song_table.gap_difference import local_txt_has_changes
+from usdb_syncer.gui.song_table.gap_difference_loader import (
+    GapDifferenceLoader,
+    GapDifferenceLoaderReceiver,
+    GapDifferenceLoaderSignals,
+)
 from usdb_syncer.gui.song_table.table_model import TableModel
 from usdb_syncer.logger import song_logger
 from usdb_syncer.song_loader import DownloadManager
@@ -66,6 +72,17 @@ class SongTable:
         events.PreferencesChanged.subscribe(lambda _: self._set_app_actions_visible())
         events.SongsChanged.subscribe(self._on_songs_changed)
         self._setup_search_timer()
+        self._gap_difference_load_started = False
+        self._gap_difference_signals = GapDifferenceLoaderSignals(mw)
+        self._gap_difference_receiver = GapDifferenceLoaderReceiver(
+            self._on_gap_difference_loaded, self._on_gap_difference_load_finished, mw
+        )
+        self._gap_difference_signals.loaded.connect(
+            self._gap_difference_receiver.loaded
+        )
+        self._gap_difference_signals.finished.connect(
+            self._gap_difference_receiver.finished
+        )
         gui_events.TreeFilterChanged.subscribe(self._on_tree_filter_changed)
         gui_events.TextFilterChanged.subscribe(self._on_text_filter_changed)
         gui_events.SavedSearchRestored.subscribe(self._on_saved_search_restored)
@@ -475,6 +492,55 @@ class SongTable:
         else:
             self._model.set_songs(db.search_usdb_songs(self._search))
             self._on_current_song_changed()
+            self._start_gap_difference_load()
+
+    def _start_gap_difference_load(self) -> None:
+        if self._gap_difference_load_started:
+            return
+        self._gap_difference_load_started = True
+
+        candidates: list[tuple[SongId, Path]] = []
+        for song_id in db.all_local_usdb_songs():
+            if db.gap_difference_loaded(song_id):
+                continue
+            if not (song := UsdbSong.get(song_id)) or not song.sync_meta:
+                continue
+            sync_meta = song.sync_meta
+            if not local_txt_has_changes(song):
+                continue
+            if (path := sync_meta.txt_path()) and path.is_file():
+                candidates.append((song_id, path))
+                continue
+            # Mark missing or unreadable local text as loaded, so the cell stays blank.
+            db.set_gap_difference(song_id, None)
+
+        if candidates:
+            QtCore.QThreadPool.globalInstance().start(
+                GapDifferenceLoader(candidates, self._gap_difference_signals)
+            )
+
+    def _on_gap_difference_loaded(self, song_id: int, difference: object) -> None:
+        parsed_difference = difference if isinstance(difference, int) else None
+        if parsed_difference == 0:
+            parsed_difference = None
+        song_id = SongId(song_id)
+        db.set_gap_difference(song_id, parsed_difference)
+        events.SongsChanged([song_id]).post()
+
+    def _on_gap_difference_load_finished(self) -> None:
+        if self._search.order != db.SongOrder.GAP_DIFFERENCE:
+            return
+
+        selected_song_ids = [song.song_id for song in self.selected_songs()]
+        current_song_id = self.current_song_id()
+        self.search_songs()
+        self.set_selection_to_song_ids(selected_song_ids)
+        if current_song_id and (
+            indices := self._model.indices_for_ids([current_song_id])
+        ):
+            self._view.selectionModel().setCurrentIndex(
+                indices[0], QItemSelectionModel.SelectionFlag.NoUpdate
+            )
 
     def _on_tree_filter_changed(self, event: gui_events.TreeFilterChanged) -> None:
         event.search.order = self._search.order
@@ -502,7 +568,18 @@ class SongTable:
         self.search_songs(400)
 
     def _on_sort_order_changed(self, section: int, order: Qt.SortOrder) -> None:
-        self._search.order = Column.from_index(section).val().song_order
+        song_order = Column.from_index(section).val().song_order
+        if (
+            song_order == db.SongOrder.GAP_DIFFERENCE
+            and self._search.order != db.SongOrder.GAP_DIFFERENCE
+            and order == Qt.SortOrder.AscendingOrder
+        ):
+            # Start with the largest absolute GAP difference at the top.
+            self._search.order = song_order
+            self._search.descending = True
+            self._header().setSortIndicator(section, Qt.SortOrder.DescendingOrder)
+            return
+        self._search.order = song_order
         self._search.descending = bool(order.value)
         gui_events.SearchOrderChanged(
             self._search.order, self._search.descending

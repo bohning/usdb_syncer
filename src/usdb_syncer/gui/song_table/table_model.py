@@ -175,6 +175,8 @@ def _tooltip_data(song: UsdbSong, column: int) -> str | None:
         return None
 
     col = Column.from_index(column)
+    if col == Column.GAP_DIFFERENCE:
+        return "Local GAP minus current USDB GAP, in milliseconds."
     if resource := col.get_resource_for_column(sync_meta):
         return status_tooltip(resource, sync_meta.path.parent)
 
