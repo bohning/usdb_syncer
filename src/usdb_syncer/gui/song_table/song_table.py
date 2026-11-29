@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import time
 from functools import partial
+from threading import Event
 from typing import TYPE_CHECKING, Any
 
 from PySide6 import QtCore, QtWidgets
@@ -74,6 +75,8 @@ class SongTable:
         events.SongsChanged.subscribe(self._on_songs_changed)
         self._setup_search_timer()
         self._text_differences_load_started = False
+        self._text_differences_generation = 0
+        self._text_differences_cancel_event: Event | None = None
         self._text_differences_signals = TextDifferencesLoaderSignals(mw)
         self._text_differences_receiver = TextDifferencesLoaderReceiver(
             self._on_text_differences_loaded,
@@ -89,6 +92,7 @@ class SongTable:
         gui_events.TreeFilterChanged.subscribe(self._on_tree_filter_changed)
         gui_events.TextFilterChanged.subscribe(self._on_text_filter_changed)
         gui_events.SavedSearchRestored.subscribe(self._on_saved_search_restored)
+        events.SongDirChanged.subscribe(self._on_song_dir_changed)
 
     def _on_playback_state_changed(self, state: QMediaPlayer.PlaybackState) -> None:
         play = state == QMediaPlayer.PlaybackState.PlayingState
@@ -497,8 +501,24 @@ class SongTable:
             self._on_current_song_changed()
             self._start_text_differences_load()
 
+    def refresh_text_differences(self) -> None:
+        """Reload local GAP/BPM comparisons after song metadata or folder changes."""
+        self._text_differences_generation += 1
+        self._text_differences_load_started = False
+        db.clear_text_differences()
+        if self._text_differences_cancel_event:
+            # Let the current request finish, then restart using the refreshed data.
+            self._text_differences_cancel_event.set()
+        self.search_songs()
+
+    def _on_song_dir_changed(self, _: events.SongDirChanged) -> None:
+        self.refresh_text_differences()
+
     def _start_text_differences_load(self) -> None:
-        if self._text_differences_load_started:
+        if (
+            self._text_differences_load_started
+            or self._text_differences_cancel_event is not None
+        ):
             return
         self._text_differences_load_started = True
 
@@ -519,22 +539,38 @@ class SongTable:
             db.set_bpm_difference(song_id, None)
 
         if candidates:
+            cancel_event = Event()
+            self._text_differences_cancel_event = cancel_event
             QtCore.QThreadPool.globalInstance().start(
-                TextDifferencesLoader(candidates, self._text_differences_signals)
+                TextDifferencesLoader(
+                    self._text_differences_generation,
+                    candidates,
+                    self._text_differences_signals,
+                    cancel_event,
+                )
             )
 
-    def _on_text_differences_loaded(self, song_id: int, values: object) -> None:
+    def _on_text_differences_loaded(
+        self, generation: int, song_id: int, values: object
+    ) -> None:
+        if generation != self._text_differences_generation:
+            return
         differences = (
             values
             if isinstance(values, TextDifferences)
             else TextDifferences(None, None)
         )
         song_id = SongId(song_id)
-        db.set_gap_difference(song_id, differences.gap if differences.gap else None)
-        db.set_bpm_difference(song_id, differences.bpm if differences.bpm else None)
+        db.set_gap_difference(song_id, differences.gap)
+        db.set_bpm_difference(song_id, differences.bpm)
         events.SongsChanged([song_id]).post()
 
-    def _on_text_differences_load_finished(self) -> None:
+    def _on_text_differences_load_finished(self, generation: int) -> None:
+        self._text_differences_cancel_event = None
+        if generation != self._text_differences_generation:
+            self._text_differences_load_started = False
+            self._start_text_differences_load()
+            return
         if self._search.order not in (
             db.SongOrder.GAP_DIFFERENCE,
             db.SongOrder.BPM_DIFFERENCE,

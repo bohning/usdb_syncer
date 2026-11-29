@@ -315,7 +315,7 @@ class MainWindow(Ui_MainWindow, QMainWindow):
         def on_done(result: song_routines.LoadSongsResult) -> None:
             notification.report_load_song_result(result)
             self.table.end_reset()
-            self.table.search_songs()
+            self.table.refresh_text_differences()
 
         def on_error(error: Exception) -> None:
             self.table.end_reset()

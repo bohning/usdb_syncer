@@ -80,6 +80,12 @@ def bpm_difference_loaded(song_id: SongId) -> bool:
     return int(song_id) in _BPM_DIFFERENCES
 
 
+def clear_text_differences() -> None:
+    """Clear session-only GAP and BPM values before refreshing local comparisons."""
+    _GAP_DIFFERENCES.clear()
+    _BPM_DIFFERENCES.clear()
+
+
 class _LocalConnection(threading.local):
     """A thread-local database connection."""
 

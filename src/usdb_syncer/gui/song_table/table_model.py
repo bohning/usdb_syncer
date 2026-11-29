@@ -13,7 +13,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QFont, QIcon
 
-from usdb_syncer import SongId, events, settings
+from usdb_syncer import SongId, db, events, settings
 from usdb_syncer.db import JobStatus
 from usdb_syncer.gui import events as gui_events
 from usdb_syncer.gui.fonts import get_rating_font
@@ -176,8 +176,24 @@ def _tooltip_data(song: UsdbSong, column: int) -> str | None:
 
     col = Column.from_index(column)
     if col == Column.GAP_DIFFERENCE:
+        if (
+            db.gap_difference_loaded(song.song_id)
+            and db.get_gap_difference(song.song_id) is None
+        ):
+            return (
+                "GAP difference unavailable: the local or current USDB text could not "
+                "be retrieved or parsed. Use Check USDB Song List to retry."
+            )
         return "Local GAP minus current USDB GAP, in milliseconds."
     if col == Column.BPM_DIFFERENCE:
+        if (
+            db.bpm_difference_loaded(song.song_id)
+            and db.get_bpm_difference(song.song_id) is None
+        ):
+            return (
+                "BPM difference unavailable: the local or current USDB text could not "
+                "be retrieved or parsed. Use Check USDB Song List to retry."
+            )
         return "Local BPM minus current USDB BPM."
     if resource := col.get_resource_for_column(sync_meta):
         return status_tooltip(resource, sync_meta.path.parent)

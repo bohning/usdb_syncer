@@ -3,9 +3,11 @@
 import os
 from copy import copy
 from pathlib import Path
-from unittest.mock import Mock
+from threading import Event
+from unittest.mock import Mock, call
 
 import pytest
+import requests
 
 from usdb_syncer import SongId, db
 from usdb_syncer.db import JobStatus
@@ -14,8 +16,10 @@ from usdb_syncer.gui.song_table.column import Column
 from usdb_syncer.gui.song_table.gap_difference import local_txt_has_changes
 from usdb_syncer.gui.song_table.gap_difference_loader import (
     TextDifferences,
+    TextDifferencesLoader,
     calculate_text_differences,
 )
+from usdb_syncer.gui.song_table.table_model import _tooltip_data
 from usdb_syncer.sync_meta import Resource, ResourceFile
 from usdb_syncer.usdb_song import UsdbSong
 
@@ -81,6 +85,7 @@ def test_calculate_text_differences_is_local_minus_usdb_and_fetches_once(
         expected_gap, expected_bpm
     )
     get_notes.assert_called_once()
+    assert get_notes.call_args.kwargs == {"timeout": 3, "retry_timeout": True}
 
 
 def test_calculate_text_differences_returns_none_for_unparseable_usdb_text(
@@ -89,7 +94,9 @@ def test_calculate_text_differences_returns_none_for_unparseable_usdb_text(
     txt_path = Path(resource_dir, "txt", "normalized", "regular.txt")
     local_path = tmp_path / "song.txt"
     local_path.write_text(txt_path.read_text(encoding="utf-8"), encoding="utf-8")
-    monkeypatch.setattr(gap_difference_loader, "get_notes", lambda *_: "not a song")
+    monkeypatch.setattr(
+        gap_difference_loader, "get_notes", lambda *_, **__: "not a song"
+    )
 
     assert calculate_text_differences(SongId(123), local_path) == TextDifferences(
         None, None
@@ -110,6 +117,50 @@ def test_calculate_text_differences_skips_usdb_fetch_for_unparseable_local_text(
     assert calculate_text_differences(SongId(123), local_path) == TextDifferences(
         None, None
     )
+
+
+def test_cancelled_text_differences_loader_skips_pending_songs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        gap_difference_loader,
+        "calculate_text_differences",
+        lambda *_: pytest.fail("cancelled loader must not fetch song text"),
+    )
+    signals = Mock()
+    cancel_event = Event()
+    cancel_event.set()
+    loader = TextDifferencesLoader(
+        2, [(SongId(123), tmp_path / "song.txt")], signals, cancel_event
+    )
+
+    loader.run()
+
+    signals.loaded.emit.assert_not_called()
+    signals.finished.emit.assert_called_once_with(2)
+
+
+def test_text_differences_loader_stops_after_network_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calculate = Mock(side_effect=requests.ConnectionError("offline"))
+    monkeypatch.setattr(gap_difference_loader, "calculate_text_differences", calculate)
+    signals = Mock()
+    loader = TextDifferencesLoader(
+        3,
+        [(SongId(123), tmp_path / "first.txt"), (SongId(124), tmp_path / "second.txt")],
+        signals,
+        Event(),
+    )
+
+    loader.run()
+
+    calculate.assert_called_once()
+    assert signals.loaded.emit.call_args_list == [
+        call(3, 123, TextDifferences(None, None)),
+        call(3, 124, TextDifferences(None, None)),
+    ]
+    signals.finished.emit.assert_called_once_with(3)
 
 
 @pytest.mark.parametrize("difference", [84, -51])
@@ -200,6 +251,38 @@ def test_bpm_difference_column_hides_zero_or_unavailable_values(
     assert Column.BPM_DIFFERENCE.cell_display_data(song) == ""
 
 
+@pytest.mark.parametrize(
+    ("column", "song_id", "expected"),
+    [
+        (Column.GAP_DIFFERENCE, SongId(60310), "GAP difference unavailable"),
+        (Column.BPM_DIFFERENCE, SongId(60311), "BPM difference unavailable"),
+    ],
+)
+def test_difference_tooltip_reports_unavailable_comparison(
+    song: UsdbSong, tmp_path: Path, column: Column, song_id: SongId, expected: str
+) -> None:
+    song.song_id = song_id
+    _set_text_resource(song, tmp_path, in_sync=False)
+    if column == Column.GAP_DIFFERENCE:
+        db.set_gap_difference(song_id, None)
+    else:
+        db.set_bpm_difference(song_id, None)
+
+    assert expected in (_tooltip_data(song, column.index()) or "")
+
+
+def test_zero_difference_tooltip_does_not_report_unavailable(
+    song: UsdbSong, tmp_path: Path
+) -> None:
+    song.song_id = SongId(60312)
+    _set_text_resource(song, tmp_path, in_sync=False)
+    db.set_gap_difference(song.song_id, 0)
+
+    assert _tooltip_data(song, Column.GAP_DIFFERENCE.index()) == (
+        "Local GAP minus current USDB GAP, in milliseconds."
+    )
+
+
 def test_timing_difference_sort_uses_absolute_difference_descending(
     song: UsdbSong,
 ) -> None:
@@ -234,3 +317,14 @@ def test_timing_difference_sort_uses_absolute_difference_descending(
 
     assert sorted_ids == [ids[1], ids[2], ids[0], ids[3]]
     assert sorted_bpm_ids == [ids[1], ids[2], ids[0], ids[3]]
+
+
+def test_clear_text_differences_resets_both_session_maps() -> None:
+    song_id = SongId(60300)
+    db.set_gap_difference(song_id, 25)
+    db.set_bpm_difference(song_id, 1.5)
+
+    db.clear_text_differences()
+
+    assert not db.gap_difference_loaded(song_id)
+    assert not db.bpm_difference_loaded(song_id)
