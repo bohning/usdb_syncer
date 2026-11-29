@@ -412,9 +412,19 @@ class MainWindow(Ui_MainWindow, QMainWindow):
             for song_id in db.all_local_usdb_songs()
             if (song := UsdbSong.get(song_id))
         )
-        difference_count, unresolved_count = write_gap_difference_export(
-            export_path, songs
-        )
+        try:
+            difference_count, unresolved_count = write_gap_difference_export(
+                export_path, songs
+            )
+        except OSError:
+            logger.exception(
+                f"Failed to write GAP/BPM difference report to {export_path}."
+            )
+            notification.error(
+                f"Could not write GAP/BPM difference report to {export_path}. "
+                "See the log for details."
+            )
+            return
         notification.success(
             f"Exported {difference_count} GAP/BPM differences and "
             f"{unresolved_count} unresolved comparisons."
