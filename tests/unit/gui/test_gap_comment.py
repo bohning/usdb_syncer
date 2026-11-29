@@ -1,12 +1,16 @@
 """Tests for posting comments containing local #GAP values."""
 
-from decimal import Decimal
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import attrs
 import pytest
+import requests
 
-from usdb_syncer import SongId, utils
+if TYPE_CHECKING:
+    from decimal import Decimal
+
+from usdb_syncer import SongId, errors, utils
 from usdb_syncer.db import JobStatus
 from usdb_syncer.gui import mw
 from usdb_syncer.sync_meta import Resource, ResourceFile
@@ -42,9 +46,7 @@ def test_post_gap_comments_only_posts_changed_text_files(
 ) -> None:
     changed = _song_with_txt(song, tmp_path, 101, "#GAP: 84\n", changed=True)
     unchanged = _song_with_txt(song, tmp_path, 102, "#GAP: 12\n", changed=False)
-    missing_gap = _song_with_txt(
-        song, tmp_path, 103, "#TITLE:No GAP\n", changed=True
-    )
+    missing_gap = _song_with_txt(song, tmp_path, 103, "#TITLE:No GAP\n", changed=True)
     missing_file = _song_with_txt(song, tmp_path, 104, None, changed=True)
     posted: list[tuple[SongId, str, str]] = []
 
@@ -64,8 +66,14 @@ def test_post_gap_comments_only_posts_changed_text_files(
     assert posted == [(SongId(101), "#GAP: 84", "neutral")]
 
 
+@pytest.mark.parametrize(
+    "failure_type", [requests.ConnectionError, errors.UsdbLoginError, RuntimeError]
+)
 def test_post_gap_comments_retries_failed_post(
-    song: UsdbSong, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    song: UsdbSong,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure_type: type[Exception],
 ) -> None:
     first = _song_with_txt(song, tmp_path, 201, "#GAP: 20\n", changed=True)
     second = _song_with_txt(song, tmp_path, 202, "#GAP: 30\n", changed=True)
@@ -77,7 +85,7 @@ def test_post_gap_comments_retries_failed_post(
         calls.append((song_id, text, rating))
         if song_id == SongId(201) and not failed_once:
             failed_once = True
-            raise RuntimeError("USDB unavailable")
+            raise failure_type()
 
     monkeypatch.setattr(mw, "post_song_comment", post_comment)
     posted_gap_comments: set[tuple[SongId, Decimal]] = set()
@@ -135,12 +143,7 @@ def test_post_gap_comments_suppresses_duplicate_numeric_gap(
 
 
 def _song_with_txt(
-    song: UsdbSong,
-    folder: Path,
-    song_id: int,
-    contents: str | None,
-    *,
-    changed: bool,
+    song: UsdbSong, folder: Path, song_id: int, contents: str | None, *, changed: bool
 ) -> UsdbSong:
     txt_path = folder / f"{song_id}.txt"
     if contents is not None:

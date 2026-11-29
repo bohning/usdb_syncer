@@ -62,20 +62,25 @@ from usdb_syncer.webserver import webserver
 
 def _read_local_gap(path: Path) -> str | None:
     """Read an explicit #GAP value using the encodings supported for song text."""
-    text: str | None = None
+    if (text := _read_local_text(path)) is None:
+        return None
+    return _parse_gap_header(text)
+
+
+def _read_local_text(path: Path) -> str | None:
+    """Read text using the encodings supported for local song files."""
     for encoding in (Encoding.UTF_8_BOM, Encoding.CP1252):
         try:
-            text = path.read_text(encoding=encoding.value, errors="strict")
+            return path.read_text(encoding=encoding.value, errors="strict")
         except UnicodeDecodeError:
             continue
         except OSError:
             return None
-        else:
-            break
+    return None
 
-    if text is None:
-        return None
 
+def _parse_gap_header(text: str) -> str | None:
+    """Return a finite, explicit #GAP value from the text header."""
     for line in text.splitlines():
         if not line.startswith("#"):
             break
@@ -110,24 +115,10 @@ def _post_gap_comments(
             break
 
         song_log = song_logger(song.song_id)
-        reason: str | None = None
-        gap: str | None = None
         try:
-            sync_meta = song.sync_meta
-            if not sync_meta:
-                reason = "song is not local"
-            elif not (txt_resource := sync_meta.txt) or not txt_resource.file:
-                reason = "no local text file is tracked"
-            # Use the text icon's timestamp check, refreshing it for this batch.
-            elif txt_resource.file.is_in_sync(
-                sync_meta.path.parent, force_check=True
-            ):
-                reason = "local text file has no timestamp-detected changes"
-            elif not (txt_path := sync_meta.txt_path()) or not txt_path.is_file():
-                reason = "local text file is missing"
-            elif (gap := _read_local_gap(txt_path)) is None:
-                reason = "local text file has no readable #GAP value"
-        except Exception:
+            gap, reason = _changed_local_gap(song)
+        # Isolate failures to this song so the rest of the batch can continue.
+        except Exception:  # noqa: BLE001
             failed += 1
             song_log.exception("Failed to read local text file for #GAP.")
             continue
@@ -150,13 +141,30 @@ def _post_gap_comments(
 
         try:
             post_song_comment(song.song_id, f"#GAP: {gap}", "neutral")
-        except Exception:
+        # Keep an unexpected failure on one POST from stopping the remaining songs.
+        except Exception:  # noqa: BLE001
             failed += 1
             song_log.exception("Failed to post local #GAP comment.")
         else:
             posted += 1
             posted_gap_comments.add(comment_key)
     return posted, skipped, failed, stopped
+
+
+def _changed_local_gap(song: UsdbSong) -> tuple[str | None, str | None]:
+    """Return the local GAP and a skip reason if the text is not eligible."""
+    if not (sync_meta := song.sync_meta):
+        return None, "song is not local"
+    if not (txt_resource := sync_meta.txt) or not txt_resource.file:
+        return None, "no local text file is tracked"
+    # Use the text icon's timestamp check, refreshing it for this batch.
+    if txt_resource.file.is_in_sync(sync_meta.path.parent, force_check=True):
+        return None, "local text file has no timestamp-detected changes"
+    if not (txt_path := sync_meta.txt_path()) or not txt_path.is_file():
+        return None, "local text file is missing"
+    if (gap := _read_local_gap(txt_path)) is None:
+        return None, "local text file has no readable #GAP value"
+    return gap, None
 
 
 class MainWindow(Ui_MainWindow, QMainWindow):
