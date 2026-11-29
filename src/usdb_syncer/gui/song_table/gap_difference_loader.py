@@ -1,7 +1,8 @@
-"""Fetch USDB GAP values for local text files with timestamp changes."""
+"""Fetch USDB text values for local text files with timestamp changes."""
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 from PySide6.QtCore import QObject, QRunnable, Signal, Slot
 
@@ -11,27 +12,37 @@ from usdb_syncer.song_txt import SongTxt
 from usdb_syncer.usdb_scraper import get_notes
 
 
-def calculate_gap_difference(song_id: SongId, local_path: Path) -> int | None:
-    """Return local GAP minus current USDB GAP in milliseconds."""
+class TextDifferences(NamedTuple):
+    """Local-minus-USDB timing differences parsed from one text comparison."""
+
+    gap: int | None
+    bpm: float | None
+
+
+def calculate_text_differences(song_id: SongId, local_path: Path) -> TextDifferences:
+    """Return local-minus-USDB GAP and BPM differences."""
     logger = song_logger(song_id)
     local_txt = SongTxt.try_from_file(local_path, logger)
     if not local_txt:
-        return None
+        return TextDifferences(None, None)
     remote_str = get_notes(song_id, logger)
     remote_txt = SongTxt.try_parse(remote_str, logger) if remote_str else None
     if remote_txt:
-        return local_txt.headers.gap - remote_txt.headers.gap
-    return None
+        return TextDifferences(
+            gap=local_txt.headers.gap - remote_txt.headers.gap,
+            bpm=round(local_txt.headers.bpm.value - remote_txt.headers.bpm.value, 2),
+        )
+    return TextDifferences(None, None)
 
 
-class GapDifferenceLoaderSignals(QObject):
-    """Signals emitted while loading GAP differences in the background."""
+class TextDifferencesLoaderSignals(QObject):
+    """Signals emitted while loading text timing differences in the background."""
 
     loaded = Signal(int, object)
     finished = Signal()
 
 
-class GapDifferenceLoaderReceiver(QObject):
+class TextDifferencesLoaderReceiver(QObject):
     """Dispatch loader results to the GUI thread before updating the table."""
 
     def __init__(
@@ -53,11 +64,13 @@ class GapDifferenceLoaderReceiver(QObject):
         self._on_finished()
 
 
-class GapDifferenceLoader(QRunnable):
-    """Fetch and compare local and current USDB GAP values sequentially."""
+class TextDifferencesLoader(QRunnable):
+    """Fetch each changed song's USDB text once and compare its GAP and BPM."""
 
     def __init__(
-        self, candidates: list[tuple[SongId, Path]], signals: GapDifferenceLoaderSignals
+        self,
+        candidates: list[tuple[SongId, Path]],
+        signals: TextDifferencesLoaderSignals,
     ) -> None:
         super().__init__()
         self.candidates = candidates
@@ -66,10 +79,10 @@ class GapDifferenceLoader(QRunnable):
     def run(self) -> None:
         for song_id, local_path in self.candidates:
             logger = song_logger(song_id)
-            difference = None
+            differences = TextDifferences(None, None)
             try:
-                difference = calculate_gap_difference(song_id, local_path)
+                differences = calculate_text_differences(song_id, local_path)
             except Exception:
-                logger.exception("Failed to compare local GAP with USDB.")
-            self.signals.loaded.emit(int(song_id), difference)
+                logger.exception("Failed to compare local timing with USDB.")
+            self.signals.loaded.emit(int(song_id), differences)
         self.signals.finished.emit()

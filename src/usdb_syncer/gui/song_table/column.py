@@ -126,6 +126,7 @@ class Column(ColumnBase, enum.Enum):
     BACKGROUND = ColumnValue("Background", False, Icon.BACKGROUND, MIN_COLUMN_WIDTH, db.SongOrder.BACKGROUND)
     DOWNLOAD_STATUS = ColumnValue("Status", True, Icon.DOWNLOAD, None, db.SongOrder.STATUS)
     GAP_DIFFERENCE = ColumnValue("GAP Difference", True, Icon.CHANGES, None, db.SongOrder.GAP_DIFFERENCE)
+    BPM_DIFFERENCE = ColumnValue("BPM Difference", True, Icon.CHANGES, None, db.SongOrder.BPM_DIFFERENCE)
     # fmt: on
 
     def val(self) -> ColumnValue:
@@ -192,6 +193,15 @@ class Column(ColumnBase, enum.Enum):
                 if difference is None or difference == 0:
                     return ""
                 return f"{difference:+d} ms"
+            case Column.BPM_DIFFERENCE:
+                if not local_txt_has_changes(song):
+                    return ""
+                if not db.bpm_difference_loaded(song.song_id):
+                    return "…"
+                difference = db.get_bpm_difference(song.song_id)
+                if difference is None or difference == 0:
+                    return ""
+                return f"{difference:+g} BPM"
             case (
                 Column.SAMPLE_URL
                 | Column.TXT
@@ -223,6 +233,7 @@ class Column(ColumnBase, enum.Enum):
                 | Column.VIEWS
                 | Column.DOWNLOAD_STATUS
                 | Column.GAP_DIFFERENCE
+                | Column.BPM_DIFFERENCE
                 | Column.YEAR
                 | Column.GENRE
                 | Column.CREATOR

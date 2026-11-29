@@ -46,9 +46,10 @@ _STATUS_COLUMN = """coalesce(
     END
 )"""
 
-# GAP differences are fetched from USDB for locally changed text files. Keep them
-# in memory only; the SQLite function lets the existing search ordering sort them.
+# Timing differences are fetched from USDB for locally changed text files. Keep
+# them in memory only; SQLite functions let the existing search ordering sort them.
 _GAP_DIFFERENCES: dict[int, int | None] = {}
+_BPM_DIFFERENCES: dict[int, float | None] = {}
 
 
 def set_gap_difference(song_id: SongId, difference: int | None) -> None:
@@ -63,6 +64,20 @@ def get_gap_difference(song_id: SongId) -> int | None:
 
 def gap_difference_loaded(song_id: SongId) -> bool:
     return int(song_id) in _GAP_DIFFERENCES
+
+
+def set_bpm_difference(song_id: SongId, difference: float | None) -> None:
+    """Store a fetched local-minus-USDB BPM difference for this app session."""
+    _BPM_DIFFERENCES[int(song_id)] = difference
+
+
+def get_bpm_difference(song_id: SongId) -> float | None:
+    """Return a fetched BPM difference, or None if it has not been loaded."""
+    return _BPM_DIFFERENCES.get(int(song_id))
+
+
+def bpm_difference_loaded(song_id: SongId) -> bool:
+    return int(song_id) in _BPM_DIFFERENCES
 
 
 class _LocalConnection(threading.local):
@@ -87,6 +102,9 @@ class _DbState:
         )
         cls._local.connection.create_function(
             "gap_difference", 1, lambda song_id: _GAP_DIFFERENCES.get(song_id)
+        )
+        cls._local.connection.create_function(
+            "bpm_difference", 1, lambda song_id: _BPM_DIFFERENCES.get(song_id)
         )
         logger.debug(f"Connected to database at '{db_path}'.")
         if cls.trace_sql:
@@ -292,6 +310,7 @@ class SongOrder(SongOrderBase, enum.Enum):
     LAST_CHANGE = enum.auto()
     STATUS = enum.auto()
     GAP_DIFFERENCE = enum.auto()
+    BPM_DIFFERENCE = enum.auto()
 
     def sql(self) -> str | None:  # noqa: C901
         match self:
@@ -349,6 +368,8 @@ class SongOrder(SongOrderBase, enum.Enum):
                 return _STATUS_COLUMN
             case SongOrder.GAP_DIFFERENCE:
                 return "coalesce(abs(gap_difference(usdb_song.song_id)), -1)"
+            case SongOrder.BPM_DIFFERENCE:
+                return "coalesce(abs(bpm_difference(usdb_song.song_id)), -1)"
 
     def to_json(self) -> int | str:
         return self.value
