@@ -424,7 +424,9 @@ class _PlayState:
             start = Seconds(txt.headers.previewstart)
         else:
             start = self.lines[0].start
-        self.set_current_video_time(start)
+        # A negative GAP can place the first lyric before the audio timeline.
+        # Start at zero so audio seeking and the preview timeline stay aligned.
+        self.set_current_video_time(max(Seconds(0), start))
 
     def __attrs_post_init__(self) -> None:
         self.lines = self._tracks[0]
