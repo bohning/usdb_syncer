@@ -45,6 +45,7 @@ class TextDifferencesLoaderSignals(QObject):
     """Signals emitted while loading text timing differences in the background."""
 
     loaded = Signal(int, int, object)
+    progress = Signal(int, int, int)
     finished = Signal(int)
 
 
@@ -54,16 +55,22 @@ class TextDifferencesLoaderReceiver(QObject):
     def __init__(
         self,
         on_loaded: Callable[[int, int, object], None],
+        on_progress: Callable[[int, int, int], None],
         on_finished: Callable[[int], None],
         parent: QObject,
     ) -> None:
         super().__init__(parent)
         self._on_loaded = on_loaded
+        self._on_progress = on_progress
         self._on_finished = on_finished
 
     @Slot(int, int, object)
     def loaded(self, generation: int, song_id: int, difference: object) -> None:
         self._on_loaded(generation, song_id, difference)
+
+    @Slot(int, int, int)
+    def progress(self, generation: int, completed: int, total: int) -> None:
+        self._on_progress(generation, completed, total)
 
     @Slot(int)
     def finished(self, generation: int) -> None:
@@ -105,6 +112,9 @@ class TextDifferencesLoader(QRunnable):
             if self.cancel_event.is_set():
                 break
             self.signals.loaded.emit(self.generation, int(song_id), differences)
+            self.signals.progress.emit(
+                self.generation, index + 1, len(self.candidates)
+            )
             if stop_after_song:
                 # Mark unattempted songs unavailable instead of leaving pending dots.
                 unavailable = TextDifferences(None, None)

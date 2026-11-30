@@ -80,11 +80,15 @@ class SongTable:
         self._text_differences_signals = TextDifferencesLoaderSignals(mw)
         self._text_differences_receiver = TextDifferencesLoaderReceiver(
             self._on_text_differences_loaded,
+            self._on_text_differences_progress,
             self._on_text_differences_load_finished,
             mw,
         )
         self._text_differences_signals.loaded.connect(
             self._text_differences_receiver.loaded
+        )
+        self._text_differences_signals.progress.connect(
+            self._text_differences_receiver.progress
         )
         self._text_differences_signals.finished.connect(
             self._text_differences_receiver.finished
@@ -505,6 +509,7 @@ class SongTable:
         """Reload local GAP/BPM comparisons after song metadata or folder changes."""
         self._text_differences_generation += 1
         self._text_differences_load_started = False
+        self.mw.statusbar.clearMessage()
         db.clear_text_differences()
         if self._text_differences_cancel_event:
             # Let the current request finish, then restart using the refreshed data.
@@ -541,6 +546,9 @@ class SongTable:
         if candidates:
             cancel_event = Event()
             self._text_differences_cancel_event = cancel_event
+            self.mw.statusbar.showMessage(
+                f"Checking GAP/BPM differences: 0 of {len(candidates)}"
+            )
             QtCore.QThreadPool.globalInstance().start(
                 TextDifferencesLoader(
                     self._text_differences_generation,
@@ -565,8 +573,18 @@ class SongTable:
         db.set_bpm_difference(song_id, differences.bpm)
         events.SongsChanged([song_id]).post()
 
+    def _on_text_differences_progress(
+        self, generation: int, completed: int, total: int
+    ) -> None:
+        if generation != self._text_differences_generation:
+            return
+        self.mw.statusbar.showMessage(
+            f"Checking GAP/BPM differences: {completed} of {total}"
+        )
+
     def _on_text_differences_load_finished(self, generation: int) -> None:
         self._text_differences_cancel_event = None
+        self.mw.statusbar.clearMessage()
         if generation != self._text_differences_generation:
             self._text_differences_load_started = False
             self._start_text_differences_load()
