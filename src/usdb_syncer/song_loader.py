@@ -25,6 +25,7 @@ from usdb_syncer import (
     download_options,
     errors,
     events,
+    file_operations,
     hooks,
     resource_dl,
     settings,
@@ -268,7 +269,7 @@ class _TempResourceFile:
             ):
                 if path_resource and (path := path_resource[0]).exists():
                     # delete leftover file (e.g. if "v="" was corrected to "a=")
-                    utils.trash_or_delete_path(path)
+                    file_operations.trash_or_delete_path(path)
                 return Resource(status)
             case _ as unreachable:
                 assert_never(unreachable)
@@ -451,7 +452,7 @@ class _SongLoader(QtCore.QRunnable):
                 if meta := self.song.sync_meta:
                     path = meta.path.parent
                     self.logger.info(f"Trashing local song {path}")
-                    utils.trash_or_delete_path(path)
+                    file_operations.trash_or_delete_path(path)
                 events.SongDeleted(self.song_id).post()
                 events.DownloadsFinished([self.song_id]).post()
                 return
@@ -1135,10 +1136,10 @@ def _cleanup_existing_resources(ctx: _Context) -> None:
         if not out.old_fname:
             # out of sync
             if old_path.exists():
-                utils.trash_or_delete_path(old_path)
+                file_operations.trash_or_delete_path(old_path)
                 ctx.logger.debug(f"Trashed untracked file: '{old_path}'.")
         elif out.new_fname:
-            utils.trash_or_delete_path(old_path)
+            file_operations.trash_or_delete_path(old_path)
             ctx.logger.debug(f"Trashed existing file: '{old_path}'.")
         else:
             target = ctx.locations.filename(
@@ -1158,7 +1159,7 @@ def _persist_tempfiles(ctx: _Context) -> None:
         ):
             target = ctx.locations.target_path(temp_path.name)
             if target.exists():
-                utils.trash_or_delete_path(target)
+                file_operations.trash_or_delete_path(target)
                 ctx.logger.debug(f"Trashed existing file: '{target}'.")
             shutil.move(temp_path, target)
 

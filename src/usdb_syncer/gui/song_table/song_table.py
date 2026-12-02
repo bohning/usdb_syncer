@@ -12,7 +12,16 @@ from PySide6.QtCore import QItemSelectionModel, Qt, QUrl
 from PySide6.QtGui import QAction, QCursor
 from PySide6.QtMultimedia import QMediaPlayer
 
-from usdb_syncer import SongId, db, events, media_player, settings, sync_meta, utils
+from usdb_syncer import (
+    SongId,
+    db,
+    events,
+    file_operations,
+    media_player,
+    settings,
+    sync_meta,
+    utils,
+)
 from usdb_syncer.custom_data import CustomData
 from usdb_syncer.gui import events as gui_events
 from usdb_syncer.gui import external_deps_dialog, notification, previewer
@@ -385,7 +394,7 @@ class SongTable:
             retries = 5
             while song.sync_meta.path.exists():
                 try:
-                    utils.trash_or_delete_path(song.sync_meta.path.parent)
+                    file_operations.trash_or_delete_path(song.sync_meta.path.parent)
                 except (OSError, FileNotFoundError):
                     retries -= 1
                     if retries <= 0:
