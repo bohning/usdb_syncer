@@ -15,7 +15,6 @@ from typing import ClassVar
 
 import attrs
 import requests
-import send2trash
 from bs4 import BeautifulSoup, Tag
 from packaging import version
 from platformdirs import PlatformDirs
@@ -437,16 +436,6 @@ def open_external_app(app: settings.SupportedApps, path: Path) -> None:
         logger.exception(
             f"Failed to launch {app} from '{executable!s}', subprocess error."
         )
-
-
-def trash_or_delete_path(path: Path) -> None:
-    if settings.get_trash_files():
-        try:
-            send2trash.send2trash(path)
-        except send2trash.TrashPermissionError as err:
-            raise errors.TrashError(path) from err
-    else:
-        shutil.rmtree(path) if path.is_dir() else path.unlink()
 
 
 @attrs.define

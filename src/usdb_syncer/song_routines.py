@@ -19,6 +19,7 @@ from usdb_syncer import (
     data,
     db,
     errors,
+    file_operations,
     settings,
     song_txt,
     usdb_scraper,
@@ -193,7 +194,7 @@ class _SyncMetaFolderSyncer:
     def _process_path(self, path: Path) -> None:
         if meta_id := SyncMetaId.from_path(path):
             if meta_id in self.found_metas:
-                utils.trash_or_delete_path(path)
+                file_operations.trash_or_delete_path(path)
                 logger.warning(f"Trashed duplicated meta file: '{path}'")
                 return
             self.found_metas.add(meta_id)
@@ -225,7 +226,7 @@ class _SyncMetaFolderSyncer:
             logger.info(f"{meta.song_id.usdb_detail_url()} no longer exists on USDB.")
             if settings.get_trash_remotely_deleted_songs():
                 logger.info(f"Deleting '{path.parent}' locally as well.")
-                utils.trash_or_delete_path(path.parent)
+                file_operations.trash_or_delete_path(path.parent)
 
 
 def synchronize_sync_meta_folder(
