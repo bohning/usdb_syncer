@@ -1,6 +1,7 @@
 """usdb_syncer's GUI."""
 
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,7 @@ from usdb_syncer.gui.report_dialog import ReportDialog
 from usdb_syncer.gui.search_tree.tree import FilterTree
 from usdb_syncer.gui.settings_dialog import SettingsDialog
 from usdb_syncer.gui.shortcuts import MainWindowShortcut, SongTableShortcut
+from usdb_syncer.gui.song_table.gap_difference_export import write_gap_difference_export
 from usdb_syncer.gui.song_table.song_table import SongTable
 from usdb_syncer.gui.usdb_login_dialog import UsdbLoginDialog
 from usdb_syncer.gui.usdb_upload_dialog import submit_or_reject_selected
@@ -139,6 +141,11 @@ class MainWindow(Ui_MainWindow, QMainWindow):
             ),
             (self.action_import_usdb_ids, self._import_usdb_ids_from_files, None),
             (self.action_export_usdb_ids, self._export_usdb_ids_to_file, None),
+            (
+                self.action_export_gap_differences,
+                self._export_gap_differences_to_file,
+                None,
+            ),
             (
                 self.action_show_log,
                 lambda: open_path_or_file(AppPaths.log.parent),
@@ -315,7 +322,7 @@ class MainWindow(Ui_MainWindow, QMainWindow):
         def on_done(result: song_routines.LoadSongsResult) -> None:
             notification.report_load_song_result(result)
             self.table.end_reset()
-            self.table.search_songs()
+            self.table.refresh_text_differences()
 
         def on_error(error: Exception) -> None:
             self.table.end_reset()
@@ -382,6 +389,47 @@ class MainWindow(Ui_MainWindow, QMainWindow):
         usdb_id_file.write_usdb_id_file(Path(path), selected_ids)
         notification.success(f"Exported {len(selected_ids)} USDB IDs.")
         logger.info(f"Exported {len(selected_ids)} USDB IDs to {path}.")
+
+    def _export_gap_differences_to_file(self) -> None:
+        default_path = (
+            settings.get_song_dir().parent
+            / f"{datetime.now():%Y-%m-%d}_gap-bpm-differences.txt"
+        )
+        path = QFileDialog.getSaveFileName(
+            self,
+            caption="Export GAP and BPM Differences to File",
+            dir=str(default_path),
+            filter="Text File (*.txt)",
+        )[0]
+        if not path:
+            return
+
+        export_path = Path(path)
+        if not export_path.suffix:
+            export_path = export_path.with_suffix(".txt")
+        songs = (
+            song
+            for song_id in db.all_local_usdb_songs()
+            if (song := UsdbSong.get(song_id))
+        )
+        try:
+            difference_count, unresolved_count = write_gap_difference_export(
+                export_path, songs
+            )
+        except OSError:
+            logger.exception(
+                f"Failed to write GAP/BPM difference report to {export_path}."
+            )
+            notification.error(
+                f"Could not write GAP/BPM difference report to {export_path}. "
+                "See the log for details."
+            )
+            return
+        notification.success(
+            f"Exported {difference_count} GAP/BPM differences and "
+            f"{unresolved_count} unresolved comparisons."
+        )
+        logger.info(f"Exported GAP/BPM differences to {export_path}.")
 
     def _show_current_song_in_usdb(self) -> None:
         if song := self.table.current_song():

@@ -13,6 +13,7 @@ from PySide6.QtGui import QIcon
 from usdb_syncer import db, settings
 from usdb_syncer.constants import RatingSymbol
 from usdb_syncer.gui.icons import Icon
+from usdb_syncer.gui.song_table.gap_difference import local_txt_has_changes
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -124,6 +125,8 @@ class Column(ColumnBase, enum.Enum):
     COVER = ColumnValue("Cover", False, Icon.COVER, MIN_COLUMN_WIDTH, db.SongOrder.COVER)
     BACKGROUND = ColumnValue("Background", False, Icon.BACKGROUND, MIN_COLUMN_WIDTH, db.SongOrder.BACKGROUND)
     DOWNLOAD_STATUS = ColumnValue("Status", True, Icon.DOWNLOAD, None, db.SongOrder.STATUS)
+    GAP_DIFFERENCE = ColumnValue("GAP Difference", True, Icon.CHANGES, None, db.SongOrder.GAP_DIFFERENCE)
+    BPM_DIFFERENCE = ColumnValue("BPM Difference", True, Icon.CHANGES, None, db.SongOrder.BPM_DIFFERENCE)
     # fmt: on
 
     def val(self) -> ColumnValue:
@@ -181,6 +184,24 @@ class Column(ColumnBase, enum.Enum):
                 return str(datetime.fromtimestamp(song.usdb_mtime))
             case Column.DOWNLOAD_STATUS:
                 return str(song.status)
+            case Column.GAP_DIFFERENCE:
+                if not local_txt_has_changes(song):
+                    return ""
+                if not db.gap_difference_loaded(song.song_id):
+                    return "…"
+                difference = db.get_gap_difference(song.song_id)
+                if difference is None or difference == 0:
+                    return ""
+                return f"{difference:+d} ms"
+            case Column.BPM_DIFFERENCE:
+                if not local_txt_has_changes(song):
+                    return ""
+                if not db.bpm_difference_loaded(song.song_id):
+                    return "…"
+                difference = db.get_bpm_difference(song.song_id)
+                if difference is None or difference == 0:
+                    return ""
+                return f"{difference:+g} BPM"
             case (
                 Column.SAMPLE_URL
                 | Column.TXT
@@ -211,6 +232,8 @@ class Column(ColumnBase, enum.Enum):
                 | Column.RATING
                 | Column.VIEWS
                 | Column.DOWNLOAD_STATUS
+                | Column.GAP_DIFFERENCE
+                | Column.BPM_DIFFERENCE
                 | Column.YEAR
                 | Column.GENRE
                 | Column.CREATOR
