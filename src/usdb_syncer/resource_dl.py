@@ -34,13 +34,15 @@ if TYPE_CHECKING:
 
 
 _USER_AGENT_FALLBACK: Final = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/123.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:160.0) Gecko/20100101 Firefox/160.0"
 )
 _USER_AGENT_GENERATOR: Final = UserAgent(
-    platforms="desktop", fallback=_USER_AGENT_FALLBACK
+    browsers=["Firefox"],
+    min_version=138.0,
+    platforms="desktop",
+    fallback=_USER_AGENT_FALLBACK,
 )
+_SESSION_USER_AGENT: Final = _USER_AGENT_GENERATOR.random
 
 # Constants for ffmpeg's freezedetect analysis
 START_TIME_SECONDS: Final[int] = 0
@@ -54,16 +56,14 @@ YtdlOptions = dict[str, str | bool | tuple | list | int | download_range_func]
 
 
 def get_image_headers() -> dict[str, str]:
-    """Get headers suitable for downloading images."""
     return {
-        "User-Agent": _USER_AGENT_GENERATOR.random,
-        "Accept": "image/jpeg,image/png,image/webp,image/apng,image/*,*/*;q=0.8",
-        "Accept-Encoding": "gzip, deflate, br",
-        "Connection": "keep-alive",
+        "User-Agent": _SESSION_USER_AGENT,
+        "Accept": "image/avif,image/webp,image/png,image/*;q=0.8,*/*;q=0.5",
+        "Accept-Language": "en-US,en;q=0.5",
+        "Accept-Encoding": "gzip, deflate",
         "Sec-Fetch-Dest": "image",
         "Sec-Fetch-Mode": "no-cors",
         "Sec-Fetch-Site": "cross-site",
-        "Cache-Control": "max-age=0",
     }
 
 
