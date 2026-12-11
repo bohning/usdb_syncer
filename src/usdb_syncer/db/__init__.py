@@ -46,6 +46,45 @@ _STATUS_COLUMN = """coalesce(
     END
 )"""
 
+# Timing differences are fetched from USDB for locally changed text files. Keep
+# them in memory only; SQLite functions let the existing search ordering sort them.
+_GAP_DIFFERENCES: dict[int, int | None] = {}
+_BPM_DIFFERENCES: dict[int, float | None] = {}
+
+
+def set_gap_difference(song_id: SongId, difference: int | None) -> None:
+    """Store a fetched local-minus-USDB GAP difference for this app session."""
+    _GAP_DIFFERENCES[int(song_id)] = difference
+
+
+def get_gap_difference(song_id: SongId) -> int | None:
+    """Return a fetched GAP difference, or None if it has not been loaded."""
+    return _GAP_DIFFERENCES.get(int(song_id))
+
+
+def gap_difference_loaded(song_id: SongId) -> bool:
+    return int(song_id) in _GAP_DIFFERENCES
+
+
+def set_bpm_difference(song_id: SongId, difference: float | None) -> None:
+    """Store a fetched local-minus-USDB BPM difference for this app session."""
+    _BPM_DIFFERENCES[int(song_id)] = difference
+
+
+def get_bpm_difference(song_id: SongId) -> float | None:
+    """Return a fetched BPM difference, or None if it has not been loaded."""
+    return _BPM_DIFFERENCES.get(int(song_id))
+
+
+def bpm_difference_loaded(song_id: SongId) -> bool:
+    return int(song_id) in _BPM_DIFFERENCES
+
+
+def clear_text_differences() -> None:
+    """Clear session-only GAP and BPM values before refreshing local comparisons."""
+    _GAP_DIFFERENCES.clear()
+    _BPM_DIFFERENCES.clear()
+
 
 class _LocalConnection(threading.local):
     """A thread-local database connection."""
@@ -66,6 +105,12 @@ class _DbState:
             raise errors.AlreadyConnectedError()
         cls._local.connection = sqlite3.connect(
             db_path, check_same_thread=False, isolation_level=None, timeout=60
+        )
+        cls._local.connection.create_function(
+            "gap_difference", 1, lambda song_id: _GAP_DIFFERENCES.get(song_id)
+        )
+        cls._local.connection.create_function(
+            "bpm_difference", 1, lambda song_id: _BPM_DIFFERENCES.get(song_id)
         )
         logger.debug(f"Connected to database at '{db_path}'.")
         if cls.trace_sql:
@@ -270,6 +315,8 @@ class SongOrder(SongOrderBase, enum.Enum):
     BACKGROUND = enum.auto()
     LAST_CHANGE = enum.auto()
     STATUS = enum.auto()
+    GAP_DIFFERENCE = enum.auto()
+    BPM_DIFFERENCE = enum.auto()
 
     def sql(self) -> str | None:  # noqa: C901
         match self:
@@ -325,6 +372,10 @@ class SongOrder(SongOrderBase, enum.Enum):
                 return "usdb_song.usdb_mtime"
             case SongOrder.STATUS:
                 return _STATUS_COLUMN
+            case SongOrder.GAP_DIFFERENCE:
+                return "coalesce(abs(gap_difference(usdb_song.song_id)), -1)"
+            case SongOrder.BPM_DIFFERENCE:
+                return "coalesce(abs(bpm_difference(usdb_song.song_id)), -1)"
 
     def to_json(self) -> int | str:
         return self.value

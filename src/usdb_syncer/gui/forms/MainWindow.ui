@@ -307,6 +307,7 @@
     <addaction name="action_find_local_songs"/>
     <addaction name="action_import_usdb_ids"/>
     <addaction name="action_export_usdb_ids"/>
+    <addaction name="action_export_gap_differences"/>
    </widget>
    <widget class="QMenu" name="menu_view">
     <property name="title">
@@ -604,6 +605,18 @@
    </property>
    <property name="toolTip">
     <string>Write the IDs of the selected songs to a file</string>
+   </property>
+  </action>
+  <action name="action_export_gap_differences">
+   <property name="icon">
+    <iconset resource="../resources/qt/resources.qrc">
+     <normaloff>:/icons/document-export.png</normaloff>:/icons/document-export.png</iconset>
+   </property>
+   <property name="text">
+    <string>Export GAP and BPM Differences to File</string>
+   </property>
+   <property name="toolTip">
+    <string>Export locally changed songs with their GAP or BPM differences</string>
    </property>
   </action>
   <action name="action_songs_download">

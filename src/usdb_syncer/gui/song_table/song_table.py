@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import time
 from functools import partial
+from threading import Event
 from typing import TYPE_CHECKING, Any
 
 from PySide6 import QtCore, QtWidgets
@@ -32,6 +33,13 @@ from usdb_syncer.gui.song_table.column import (
     Column,
     ColumnBase,
     CustomColumn,
+)
+from usdb_syncer.gui.song_table.gap_difference import local_txt_has_changes
+from usdb_syncer.gui.song_table.gap_difference_loader import (
+    TextDifferences,
+    TextDifferencesLoader,
+    TextDifferencesLoaderReceiver,
+    TextDifferencesLoaderSignals,
 )
 from usdb_syncer.gui.song_table.table_model import TableModel
 from usdb_syncer.logger import song_logger
@@ -75,9 +83,29 @@ class SongTable:
         events.PreferencesChanged.subscribe(lambda _: self._set_app_actions_visible())
         events.SongsChanged.subscribe(self._on_songs_changed)
         self._setup_search_timer()
+        self._text_differences_load_started = False
+        self._text_differences_generation = 0
+        self._text_differences_cancel_event: Event | None = None
+        self._text_differences_signals = TextDifferencesLoaderSignals(mw)
+        self._text_differences_receiver = TextDifferencesLoaderReceiver(
+            self._on_text_differences_loaded,
+            self._on_text_differences_progress,
+            self._on_text_differences_load_finished,
+            mw,
+        )
+        self._text_differences_signals.loaded.connect(
+            self._text_differences_receiver.loaded
+        )
+        self._text_differences_signals.progress.connect(
+            self._text_differences_receiver.progress
+        )
+        self._text_differences_signals.finished.connect(
+            self._text_differences_receiver.finished
+        )
         gui_events.TreeFilterChanged.subscribe(self._on_tree_filter_changed)
         gui_events.TextFilterChanged.subscribe(self._on_text_filter_changed)
         gui_events.SavedSearchRestored.subscribe(self._on_saved_search_restored)
+        events.SongDirChanged.subscribe(self._on_song_dir_changed)
 
     def _on_playback_state_changed(self, state: QMediaPlayer.PlaybackState) -> None:
         play = state == QMediaPlayer.PlaybackState.PlayingState
@@ -225,7 +253,7 @@ class SongTable:
                 self._search.descending = bool(header.sortIndicatorOrder().value)
 
         header.setSectionsMovable(True)
-        header.setStretchLastSection(True)
+        header.setStretchLastSection(False)
         header.setMinimumSectionSize(MIN_COLUMN_WIDTH)
         header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Interactive)
         header.setHighlightSections(False)
@@ -484,6 +512,108 @@ class SongTable:
         else:
             self._model.set_songs(db.search_usdb_songs(self._search))
             self._on_current_song_changed()
+            self._start_text_differences_load()
+
+    def refresh_text_differences(self) -> None:
+        """Reload local GAP/BPM comparisons after song metadata or folder changes."""
+        self._text_differences_generation += 1
+        self._text_differences_load_started = False
+        self.mw.statusbar.clearMessage()
+        db.clear_text_differences()
+        if self._text_differences_cancel_event:
+            # Let the current request finish, then restart using the refreshed data.
+            self._text_differences_cancel_event.set()
+        self.search_songs()
+
+    def _on_song_dir_changed(self, _: events.SongDirChanged) -> None:
+        self.refresh_text_differences()
+
+    def _start_text_differences_load(self) -> None:
+        if (
+            self._text_differences_load_started
+            or self._text_differences_cancel_event is not None
+        ):
+            return
+        self._text_differences_load_started = True
+
+        candidates: list[tuple[SongId, Path]] = []
+        for song_id in db.all_local_usdb_songs():
+            if db.gap_difference_loaded(song_id):
+                continue
+            if not (song := UsdbSong.get(song_id)) or not song.sync_meta:
+                continue
+            sync_meta = song.sync_meta
+            if not local_txt_has_changes(song):
+                continue
+            if (path := sync_meta.txt_path()) and path.is_file():
+                candidates.append((song_id, path))
+                continue
+            # Mark missing local text as loaded so both cells stay blank.
+            db.set_gap_difference(song_id, None)
+            db.set_bpm_difference(song_id, None)
+
+        if candidates:
+            cancel_event = Event()
+            self._text_differences_cancel_event = cancel_event
+            self.mw.statusbar.showMessage(
+                f"Checking GAP/BPM differences: 0 of {len(candidates)}"
+            )
+            QtCore.QThreadPool.globalInstance().start(
+                TextDifferencesLoader(
+                    self._text_differences_generation,
+                    candidates,
+                    self._text_differences_signals,
+                    cancel_event,
+                )
+            )
+
+    def _on_text_differences_loaded(
+        self, generation: int, song_id: int, values: object
+    ) -> None:
+        if generation != self._text_differences_generation:
+            return
+        differences = (
+            values
+            if isinstance(values, TextDifferences)
+            else TextDifferences(None, None)
+        )
+        song_id = SongId(song_id)
+        db.set_gap_difference(song_id, differences.gap)
+        db.set_bpm_difference(song_id, differences.bpm)
+        events.SongsChanged([song_id]).post()
+
+    def _on_text_differences_progress(
+        self, generation: int, completed: int, total: int
+    ) -> None:
+        if generation != self._text_differences_generation:
+            return
+        self.mw.statusbar.showMessage(
+            f"Checking GAP/BPM differences: {completed} of {total}"
+        )
+
+    def _on_text_differences_load_finished(self, generation: int) -> None:
+        self._text_differences_cancel_event = None
+        self.mw.statusbar.clearMessage()
+        if generation != self._text_differences_generation:
+            self._text_differences_load_started = False
+            self._start_text_differences_load()
+            return
+        if self._search.order not in (
+            db.SongOrder.GAP_DIFFERENCE,
+            db.SongOrder.BPM_DIFFERENCE,
+        ):
+            return
+
+        selected_song_ids = [song.song_id for song in self.selected_songs()]
+        current_song_id = self.current_song_id()
+        self.search_songs()
+        self.set_selection_to_song_ids(selected_song_ids)
+        if current_song_id and (
+            indices := self._model.indices_for_ids([current_song_id])
+        ):
+            self._view.selectionModel().setCurrentIndex(
+                indices[0], QItemSelectionModel.SelectionFlag.NoUpdate
+            )
 
     def _on_tree_filter_changed(self, event: gui_events.TreeFilterChanged) -> None:
         event.search.order = self._search.order
@@ -511,7 +641,19 @@ class SongTable:
         self.search_songs(400)
 
     def _on_sort_order_changed(self, section: int, order: Qt.SortOrder) -> None:
-        self._search.order = Column.from_index(section).val().song_order
+        song_order = Column.from_index(section).val().song_order
+        if (
+            song_order in (db.SongOrder.GAP_DIFFERENCE, db.SongOrder.BPM_DIFFERENCE)
+            and self._search.order
+            not in (db.SongOrder.GAP_DIFFERENCE, db.SongOrder.BPM_DIFFERENCE)
+            and order == Qt.SortOrder.AscendingOrder
+        ):
+            # Start with the largest absolute timing difference at the top.
+            self._search.order = song_order
+            self._search.descending = True
+            self._header().setSortIndicator(section, Qt.SortOrder.DescendingOrder)
+            return
+        self._search.order = song_order
         self._search.descending = bool(order.value)
         gui_events.SearchOrderChanged(
             self._search.order, self._search.descending

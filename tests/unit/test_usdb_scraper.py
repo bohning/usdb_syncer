@@ -2,10 +2,13 @@
 
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import Mock
 
+import pytest
+import requests
 from bs4 import BeautifulSoup
 
-from usdb_syncer import SongId
+from usdb_syncer import SongId, usdb_scraper
 from usdb_syncer.usdb_scraper import (
     _parse_song_page,
     _parse_song_txt_from_txt_page,
@@ -25,6 +28,55 @@ def test__parse_song_txt_from_txt_page(resource_dir: Path) -> None:
     txt = _parse_song_txt_from_txt_page(soup)
     assert txt.startswith("#ARTIST:")
     assert txt.endswith("\nE")
+
+
+def test_get_notes_passes_comparison_timeout_and_retry_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    get_usdb_page = Mock(return_value="<textarea>notes</textarea>")
+    monkeypatch.setattr(usdb_scraper, "get_usdb_page", get_usdb_page)
+
+    assert (
+        usdb_scraper.get_notes(SongId(123), Mock(), timeout=3, retry_timeout=True)
+        == "notes"
+    )
+
+    assert get_usdb_page.call_args.kwargs["timeout"] == 3
+    assert get_usdb_page.call_args.kwargs["retry_timeout"] is True
+
+
+def test_get_usdb_page_retries_timeout_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = Mock(side_effect=[requests.ReadTimeout("slow"), "page"])
+    monkeypatch.setattr(usdb_scraper, "_get_usdb_page_inner", page)
+    session = Mock()
+
+    assert (
+        usdb_scraper.get_usdb_page(
+            "index.php", session=session, timeout=3, retry_timeout=True
+        )
+        == "page"
+    )
+
+    assert page.call_count == 2
+    assert all(call.kwargs["timeout"] == 3 for call in page.call_args_list)
+
+
+def test_get_usdb_page_propagates_timeout_after_single_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = Mock(
+        side_effect=[requests.ReadTimeout("slow"), requests.ReadTimeout("still slow")]
+    )
+    monkeypatch.setattr(usdb_scraper, "_get_usdb_page_inner", page)
+
+    with pytest.raises(requests.ReadTimeout):
+        usdb_scraper.get_usdb_page(
+            "index.php", session=Mock(), timeout=3, retry_timeout=True
+        )
+
+    assert page.call_count == 2
 
 
 def test__parse_song_page_with_commented_embedded_video(resource_dir: Path) -> None:

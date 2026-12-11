@@ -279,6 +279,8 @@ def get_usdb_page(
     payload: dict[str, str] | None = None,
     params: dict[str, str] | None = None,
     session: Session | None = None,
+    timeout: float = 10,
+    retry_timeout: bool = False,
 ) -> str:
     """Retrieve HTML subpage from USDB."""
     existing_session = SessionManager.has_session()
@@ -291,12 +293,17 @@ def get_usdb_page(
             headers=headers,
             payload=payload,
             params=params,
+            timeout=timeout,
         )
 
     try:
         return page()
     except requests.ConnectionError:
         logger.debug("Connection failed; session may have expired; retrying ...")
+    except requests.Timeout:
+        if not retry_timeout:
+            raise
+        logger.debug("Request timed out; retrying ...")
     except errors.UsdbLoginError:
         # skip login retry if custom or just created session
         if session or not existing_session:
@@ -315,15 +322,16 @@ def _get_usdb_page_inner(
     headers: dict[str, str] | None = None,
     payload: dict[str, str] | None = None,
     params: dict[str, str] | None = None,
+    timeout: float = 10,
 ) -> str:
     session = session or SessionManager.session()
     url = Usdb.BASE_URL + rel_url
     match method:
         case RequestMethod.GET:
-            response = session.get(url, headers=headers, params=params, timeout=10)
+            response = session.get(url, headers=headers, params=params, timeout=timeout)
         case RequestMethod.POST:
             response = session.post(
-                url, headers=headers, data=payload, params=params, timeout=10
+                url, headers=headers, data=payload, params=params, timeout=timeout
             )
         case _ as unreachable:
             assert_never(unreachable)
@@ -625,7 +633,9 @@ def _extract_supported_video_source(tag: Any, attr_key: str) -> str | None:
     return None
 
 
-def get_notes(song_id: SongId, logger: Logger) -> str:
+def get_notes(
+    song_id: SongId, logger: Logger, *, timeout: float = 10, retry_timeout: bool = False
+) -> str:
     """Retrieve notes for a song."""
     logger.debug("fetching notes")
     html = get_usdb_page(
@@ -634,6 +644,8 @@ def get_notes(song_id: SongId, logger: Logger) -> str:
         headers={"Content-Type": "application/x-www-form-urlencoded"},
         params={"link": "gettxt", "id": str(int(song_id))},
         payload={"wd": "1"},
+        timeout=timeout,
+        retry_timeout=retry_timeout,
     )
     return _parse_song_txt_from_txt_page(BeautifulSoup(html, "lxml"))
 
