@@ -11,6 +11,7 @@ Additionally, 0.27.0 will also migrate settings from previous releases (see note
 
 ## Features
 
+- Updated yt-dlp to latest available version 2026.12.12, solving latest download issues.
 - The webserver's `/api/songs` endpoint now supports filters like `GET /api/songs?artist=Queen&artist=ABBA`.
 
 <!-- 0.26.0 -->
