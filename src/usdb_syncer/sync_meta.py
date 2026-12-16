@@ -658,11 +658,11 @@ class SyncMeta:
         )
         db.delete_text_details((self.sync_meta_id,))
         db.upsert_text_details(
-            details
+            text_details
             for resource, kind in resources
             if kind == db.ResourceKind.TXT
             and resource
-            and (details := resource.text_details_db_params(self.sync_meta_id))
+            and (text_details := resource.text_details_db_params(self.sync_meta_id))
         )
         db.delete_custom_meta_data((self.sync_meta_id,))
         db.upsert_custom_meta_data(
@@ -714,10 +714,10 @@ class SyncMeta:
         )
         db.delete_text_details(meta.sync_meta_id for meta in metas)
         db.upsert_text_details(
-            details
+            text_details
             for meta in metas
             if meta.txt
-            and (details := meta.txt.text_details_db_params(meta.sync_meta_id))
+            and (text_details := meta.txt.text_details_db_params(meta.sync_meta_id))
         )
         db.delete_custom_meta_data(m.sync_meta_id for m in metas)
         db.upsert_custom_meta_data(

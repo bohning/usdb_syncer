@@ -94,6 +94,12 @@ _db.ResourceKind = ResourceKind
 @mock.patch(
     "usdb_syncer.resource_dl.download_and_process_image", _download_and_process_image
 )
+@mock.patch(
+    "usdb_syncer.sync_meta.utils.get_audio_details", new=mock.Mock(return_value=None)
+)
+@mock.patch(
+    "usdb_syncer.sync_meta.utils.get_video_details", new=mock.Mock(return_value=None)
+)
 @mock.patch("usdb_syncer.song_loader.events", mock.Mock())
 class SongLoaderTestCase(unittest.TestCase):
     """Tests for the song loader."""
