@@ -61,7 +61,13 @@ SELECT
     background.resource,
     background.status,
     background_dimensions.width,
-    background_dimensions.height
+    background_dimensions.height,
+    audio_details.duration,
+    audio_details.codec,
+    video_details.duration,
+    video_details.codec,
+    text_details.encoding,
+    text_details.newline
 FROM
     usdb_song
     LEFT JOIN session_usdb_song ON usdb_song.song_id = session_usdb_song.song_id
@@ -73,12 +79,21 @@ FROM
     AND sync_meta.sync_meta_id = txt.sync_meta_id
     LEFT JOIN resource_file AS audio ON audio.kind = 'audio'
     AND sync_meta.sync_meta_id = audio.sync_meta_id
+    LEFT JOIN audio_details
+    ON audio_details.sync_meta_id = audio.sync_meta_id
+    AND audio_details.kind = audio.kind
     LEFT JOIN resource_file AS vocals ON vocals.kind = 'vocals'
     AND sync_meta.sync_meta_id = vocals.sync_meta_id
     LEFT JOIN resource_file AS instrumental ON instrumental.kind = 'instrumental'
     AND sync_meta.sync_meta_id = instrumental.sync_meta_id
     LEFT JOIN resource_file AS video ON video.kind = 'video'
     AND sync_meta.sync_meta_id = video.sync_meta_id
+    LEFT JOIN video_details
+    ON video_details.sync_meta_id = video.sync_meta_id
+    AND video_details.kind = video.kind
+    LEFT JOIN text_details
+    ON text_details.sync_meta_id = txt.sync_meta_id
+    AND text_details.kind = txt.kind
     LEFT JOIN resource_file AS cover ON cover.kind = 'cover'
     AND sync_meta.sync_meta_id = cover.sync_meta_id
     LEFT JOIN image_details AS cover_dimensions

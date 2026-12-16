@@ -21,7 +21,12 @@ from usdb_syncer.meta_tags import MetaTags
 from usdb_syncer.path_template import PathTemplate
 from usdb_syncer.resource_dl import ImageKind, ResourceDLResult
 from usdb_syncer.song_loader import _SongLoader
-from usdb_syncer.sync_meta import MTIME_TOLERANCE_SECS, Resource, ResourceFile
+from usdb_syncer.sync_meta import (
+    MTIME_TOLERANCE_SECS,
+    Resource,
+    ResourceFile,
+    ResourceFileText,
+)
 
 
 def _download_and_process_image(
@@ -139,6 +144,29 @@ class SongLoaderTestCase(unittest.TestCase):
                     assert meta.file.mtime == utils.get_mtime(
                         path_stem.with_name(meta.file.fname)
                     )
+
+    @mock.patch("usdb_syncer.usdb_scraper.get_usdb_details")
+    @mock.patch("usdb_syncer.usdb_scraper.get_notes")
+    def test_new_song_records_txt_encoding_and_newline(
+        self, notes_mock: mock.Mock, details_mock: mock.Mock, _audio_mock: mock.Mock
+    ) -> None:
+        song = example_usdb_song()
+        song.sync_meta = None
+        notes_mock.return_value = example_notes_str()
+        details_mock.return_value = details_from_song(song)
+
+        with tempfile.TemporaryDirectory() as song_dir_str:
+            options = _options(Path(song_dir_str), ":artist:/:id:")
+            loader = _SongLoader(song, options)
+            loader.run()
+
+            assert loader.song.status == DownloadStatus.SYNCHRONIZED
+            assert options.txt_options
+            assert loader.song.sync_meta and loader.song.sync_meta.txt
+            text_file = loader.song.sync_meta.txt.file
+            assert isinstance(text_file, ResourceFileText)
+            assert text_file.encoding is options.txt_options.encoding
+            assert text_file.newline is options.txt_options.newline
 
     @mock.patch("usdb_syncer.usdb_scraper.get_usdb_details")
     @mock.patch("usdb_syncer.usdb_scraper.get_notes")

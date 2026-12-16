@@ -43,7 +43,15 @@ from usdb_syncer.resource_dl import ImageKind
 from usdb_syncer.separation import SeparationManager
 from usdb_syncer.settings import FormatVersion
 from usdb_syncer.song_txt import SongTxt
-from usdb_syncer.sync_meta import Resource, ResourceFile, ResourceFileImage, SyncMeta
+from usdb_syncer.sync_meta import (
+    Resource,
+    ResourceFile,
+    ResourceFileAudio,
+    ResourceFileImage,
+    ResourceFileText,
+    ResourceFileVideo,
+    SyncMeta,
+)
 from usdb_syncer.usdb_song import DownloadStatus, UsdbSong
 from usdb_syncer.utils import video_url_from_resource
 
@@ -243,7 +251,15 @@ class _TempResourceFile:
         return None
 
     def to_resource(
-        self, locations: _Locations, temp: bool, status: JobStatus, image: bool = False
+        self,
+        locations: _Locations,
+        temp: bool,
+        status: JobStatus,
+        image: bool = False,
+        audio: bool = False,
+        video: bool = False,
+        encoding: settings.Encoding | None = None,
+        newline: settings.Newline | None = None,
     ) -> Resource:
         path_resource = self.path_and_resource(locations, temp=temp)
         match status:
@@ -257,6 +273,14 @@ class _TempResourceFile:
                     file = (
                         ResourceFileImage.new(*path_resource)
                         if image
+                        else ResourceFileAudio.new(*path_resource)
+                        if audio
+                        else ResourceFileVideo.new(*path_resource)
+                        if video
+                        else ResourceFileText.from_written_file(
+                            path_resource[0], path_resource[1], encoding, newline
+                        )
+                        if encoding is not None and newline is not None
                         else ResourceFile.new(*path_resource)
                     )
                     return Resource(status, file)
@@ -1179,10 +1203,16 @@ def _write_sync_meta(ctx: _Context) -> None:
     )
 
     ctx.song.sync_meta.txt = ctx.out.txt.to_resource(
-        ctx.locations, temp=False, status=ctx.results[Job.TXT_WRITTEN]
+        ctx.locations,
+        temp=False,
+        status=ctx.results[Job.TXT_WRITTEN],
+        encoding=(
+            ctx.options.txt_options.encoding if ctx.options.txt_options else None
+        ),
+        newline=ctx.options.txt_options.newline if ctx.options.txt_options else None,
     )
     ctx.song.sync_meta.audio = ctx.out.audio.to_resource(
-        ctx.locations, temp=False, status=ctx.results[Job.AUDIO_DOWNLOAD]
+        ctx.locations, temp=False, status=ctx.results[Job.AUDIO_DOWNLOAD], audio=True
     )
     ctx.song.sync_meta.vocals = ctx.out.vocals.to_resource(
         ctx.locations, temp=False, status=ctx.results[Job.SEPARATE_STEMS]
@@ -1191,7 +1221,7 @@ def _write_sync_meta(ctx: _Context) -> None:
         ctx.locations, temp=False, status=ctx.results[Job.SEPARATE_STEMS]
     )
     ctx.song.sync_meta.video = ctx.out.video.to_resource(
-        ctx.locations, temp=False, status=ctx.results[Job.VIDEO_DOWNLOAD]
+        ctx.locations, temp=False, status=ctx.results[Job.VIDEO_DOWNLOAD], video=True
     )
     ctx.song.sync_meta.cover = ctx.out.cover.to_resource(
         ctx.locations, temp=False, status=ctx.results[Job.COVER_DOWNLOAD], image=True

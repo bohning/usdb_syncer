@@ -90,6 +90,80 @@ class ResourceFile:
 
 
 @attrs.define
+class ResourceFileText(ResourceFile):
+    """Meta data about a local text file."""
+
+    encoding: settings.Encoding | None = None
+    newline: settings.Newline | None = None
+
+    def display_name(self) -> str:
+        details = [str(value) for value in (self.encoding, self.newline) if value]
+        if not details:
+            return self.fname
+        return f"{self.fname} ({', '.join(details)})"
+
+    @classmethod
+    def from_written_file(
+        cls,
+        path: Path,
+        resource: str,
+        encoding: settings.Encoding,
+        newline: settings.Newline,
+    ) -> ResourceFileText:
+        file = cls(
+            path.name,
+            utils.get_mtime(path),
+            resource,
+            encoding=encoding,
+            newline=newline,
+        )
+        file._is_in_sync = True
+        return file
+
+    @classmethod
+    def from_nested_dict(cls, dct: Any) -> ResourceFileText | None:
+        base_file = ResourceFile.from_nested_dict(dct)
+        if base_file is None:
+            return None
+        try:
+            encoding = settings.Encoding(dct.get("encoding"))
+        except (ValueError, TypeError):
+            encoding = None
+        try:
+            newline = settings.Newline(dct.get("newline"))
+        except (ValueError, TypeError):
+            newline = None
+        return cls(
+            base_file.fname,
+            base_file.mtime,
+            base_file.resource,
+            encoding=encoding,
+            newline=newline,
+        )
+
+    @classmethod
+    def from_text_db_row(cls, row: tuple) -> ResourceFileText | None:
+        base_file = ResourceFile.from_db_row(row[:3])
+        if base_file is None:
+            return None
+        try:
+            encoding = settings.Encoding(row[3])
+        except (ValueError, TypeError):
+            encoding = None
+        try:
+            newline = settings.Newline(row[4])
+        except (ValueError, TypeError):
+            newline = None
+        return cls(
+            base_file.fname,
+            base_file.mtime,
+            base_file.resource,
+            encoding=encoding,
+            newline=newline,
+        )
+
+
+@attrs.define
 class ResourceFileImage(ResourceFile):
     """Meta data about a local image file."""
 
@@ -169,6 +243,128 @@ class ResourceFileImage(ResourceFile):
 
 
 @attrs.define
+class ResourceFileAudio(ResourceFile):
+    """Meta data about a local audio file."""
+
+    duration: float | None = None
+    codec: str | None = None
+
+    def display_name(self) -> str:
+        if self.duration is None:
+            return self.fname
+        seconds = int(self.duration)
+        return f"{self.fname} ({seconds // 60:02}:{seconds % 60:02})"
+
+    @classmethod
+    def new(cls, path: Path, resource: str) -> ResourceFileAudio:
+        details = utils.get_audio_details(path)
+        file = cls(
+            path.name,
+            utils.get_mtime(path),
+            resource,
+            duration=details[0] if details else None,
+            codec=details[1] if details else None,
+        )
+        file._is_in_sync = True
+        return file
+
+    @classmethod
+    def from_nested_dict(cls, dct: Any) -> ResourceFileAudio | None:
+        base_file = super().from_nested_dict(dct)
+        if base_file is None:
+            return None
+        duration = dct.get("duration")
+        codec = dct.get("codec")
+        if (
+            not isinstance(duration, (int, float))
+            or isinstance(duration, bool)
+            or not isinstance(codec, str)
+        ):
+            duration = codec = None
+        return cls(
+            base_file.fname,
+            base_file.mtime,
+            base_file.resource,
+            duration=duration,
+            codec=codec,
+        )
+
+    @classmethod
+    def from_audio_db_row(cls, row: tuple) -> ResourceFileAudio | None:
+        base_file = ResourceFile.from_db_row(row[:3])
+        if base_file is None:
+            return None
+        return cls(
+            base_file.fname,
+            base_file.mtime,
+            base_file.resource,
+            duration=row[3],
+            codec=row[4],
+        )
+
+
+@attrs.define
+class ResourceFileVideo(ResourceFile):
+    """Meta data about a local video file."""
+
+    duration: float | None = None
+    codec: str | None = None
+
+    def display_name(self) -> str:
+        if self.duration is None:
+            return self.fname
+        seconds = int(self.duration)
+        return f"{self.fname} ({seconds // 60:02}:{seconds % 60:02})"
+
+    @classmethod
+    def new(cls, path: Path, resource: str) -> ResourceFileVideo:
+        details = utils.get_video_details(path)
+        file = cls(
+            path.name,
+            utils.get_mtime(path),
+            resource,
+            duration=details[0] if details else None,
+            codec=details[1] if details else None,
+        )
+        file._is_in_sync = True
+        return file
+
+    @classmethod
+    def from_nested_dict(cls, dct: Any) -> ResourceFileVideo | None:
+        base_file = super().from_nested_dict(dct)
+        if base_file is None:
+            return None
+        duration = dct.get("duration")
+        codec = dct.get("codec")
+        if (
+            not isinstance(duration, (int, float))
+            or isinstance(duration, bool)
+            or not isinstance(codec, str)
+        ):
+            duration = codec = None
+        return cls(
+            base_file.fname,
+            base_file.mtime,
+            base_file.resource,
+            duration=duration,
+            codec=codec,
+        )
+
+    @classmethod
+    def from_video_db_row(cls, row: tuple) -> ResourceFileVideo | None:
+        base_file = ResourceFile.from_db_row(row[:3])
+        if base_file is None:
+            return None
+        return cls(
+            base_file.fname,
+            base_file.mtime,
+            base_file.resource,
+            duration=row[3],
+            codec=row[4],
+        )
+
+
+@attrs.define
 class Resource:
     """Info about the status and the file of a resource."""
 
@@ -220,6 +416,45 @@ class Resource:
             return db.ImageDimensionsParams(sync_meta_id, kind, *dimensions)
         return None
 
+    def audio_details_db_params(
+        self, sync_meta_id: SyncMetaId
+    ) -> db.AudioDetailsParams | None:
+        if (
+            isinstance(self.file, ResourceFileAudio)
+            and self.file.duration is not None
+            and self.file.codec is not None
+        ):
+            return db.AudioDetailsParams(
+                sync_meta_id, self.file.duration, self.file.codec
+            )
+        return None
+
+    def video_details_db_params(
+        self, sync_meta_id: SyncMetaId
+    ) -> db.VideoDetailsParams | None:
+        if (
+            isinstance(self.file, ResourceFileVideo)
+            and self.file.duration is not None
+            and self.file.codec is not None
+        ):
+            return db.VideoDetailsParams(
+                sync_meta_id, self.file.duration, self.file.codec
+            )
+        return None
+
+    def text_details_db_params(
+        self, sync_meta_id: SyncMetaId
+    ) -> db.TextDetailsParams | None:
+        if (
+            isinstance(self.file, ResourceFileText)
+            and self.file.encoding is not None
+            and self.file.newline is not None
+        ):
+            return db.TextDetailsParams(
+                sync_meta_id, self.file.encoding.value, self.file.newline.value
+            )
+        return None
+
     def file_in_sync(self, folder: Path) -> bool:
         return bool(self.file and self.file.is_in_sync(folder))
 
@@ -238,6 +473,42 @@ class ImageResource(Resource):
             (row[0], row[1], row[2], row[4], row[5])
         )
         return cls(status, file)
+
+
+class TextResource(Resource):
+    """Info about the status and file of a text resource."""
+
+    file_type: ClassVar[type[ResourceFile]] = ResourceFileText
+
+    @classmethod
+    def from_db_row(cls, row: tuple) -> TextResource | None:
+        if (status := row[3]) is None:
+            return None
+        return cls(status, ResourceFileText.from_text_db_row(row[:3] + row[4:6]))
+
+
+class AudioResource(Resource):
+    """Info about the status and file of an audio resource."""
+
+    file_type: ClassVar[type[ResourceFile]] = ResourceFileAudio
+
+    @classmethod
+    def from_db_row(cls, row: tuple) -> AudioResource | None:
+        if (status := row[3]) is None:
+            return None
+        return cls(status, ResourceFileAudio.from_audio_db_row(row[:3] + row[4:6]))
+
+
+class VideoResource(Resource):
+    """Info about the status and file of a video resource."""
+
+    file_type: ClassVar[type[ResourceFile]] = ResourceFileVideo
+
+    @classmethod
+    def from_db_row(cls, row: tuple) -> VideoResource | None:
+        if (status := row[3]) is None:
+            return None
+        return cls(status, ResourceFileVideo.from_video_db_row(row[:3] + row[4:6]))
 
 
 @attrs.define
@@ -299,11 +570,11 @@ class SyncMeta:
                 mtime=utils.get_mtime(path),
                 meta_tags=MetaTags.parse(dct["meta_tags"], logger),
                 pinned=bool(dct.get("pinned", False)),
-                txt=Resource.from_nested_dict(dct["txt"]),
-                audio=Resource.from_nested_dict(dct["audio"]),
+                txt=TextResource.from_nested_dict(dct["txt"]),
+                audio=AudioResource.from_nested_dict(dct["audio"]),
                 vocals=Resource.from_nested_dict(dct.get("vocals")),
                 instrumental=Resource.from_nested_dict(dct.get("instrumental")),
-                video=Resource.from_nested_dict(dct["video"]),
+                video=VideoResource.from_nested_dict(dct["video"]),
                 cover=ImageResource.from_nested_dict(dct["cover"]),
                 background=ImageResource.from_nested_dict(dct["background"]),
                 custom_data=CustomData(dct.get("custom_data")),
@@ -318,7 +589,7 @@ class SyncMeta:
 
     @classmethod
     def from_db_row(cls, row: tuple) -> SyncMeta:
-        assert len(row) == 39
+        assert len(row) == 45
         meta = cls(
             sync_meta_id=SyncMetaId(row[0]),
             song_id=SongId(row[1]),
@@ -328,11 +599,11 @@ class SyncMeta:
             meta_tags=MetaTags.parse(row[5], logger),
             pinned=bool(row[6]),
         )
-        meta.txt = Resource.from_db_row(row[7:11])
-        meta.audio = Resource.from_db_row(row[11:15])
+        meta.txt = TextResource.from_db_row(row[7:11] + row[43:45])
+        meta.audio = AudioResource.from_db_row(row[11:15] + row[39:41])
         meta.vocals = Resource.from_db_row(row[15:19])
         meta.instrumental = Resource.from_db_row(row[19:23])
-        meta.video = Resource.from_db_row(row[23:27])
+        meta.video = VideoResource.from_db_row(row[23:27] + row[41:43])
         meta.cover = ImageResource.from_db_row(row[27:33])
         meta.background = ImageResource.from_db_row(row[33:39])
         meta.custom_data = CustomData(db.get_custom_data(meta.sync_meta_id))
@@ -369,6 +640,30 @@ class SyncMeta:
                 )
             )
         )
+        db.delete_audio_details((self.sync_meta_id,))
+        db.upsert_audio_details(
+            details
+            for resource, kind in resources
+            if kind == db.ResourceKind.AUDIO
+            and resource
+            and (details := resource.audio_details_db_params(self.sync_meta_id))
+        )
+        db.delete_video_details((self.sync_meta_id,))
+        db.upsert_video_details(
+            video_details
+            for resource, kind in resources
+            if kind == db.ResourceKind.VIDEO
+            and resource
+            and (video_details := resource.video_details_db_params(self.sync_meta_id))
+        )
+        db.delete_text_details((self.sync_meta_id,))
+        db.upsert_text_details(
+            details
+            for resource, kind in resources
+            if kind == db.ResourceKind.TXT
+            and resource
+            and (details := resource.text_details_db_params(self.sync_meta_id))
+        )
         db.delete_custom_meta_data((self.sync_meta_id,))
         db.upsert_custom_meta_data(
             db.CustomMetaDataParams(self.sync_meta_id, k, v)
@@ -402,6 +697,27 @@ class SyncMeta:
                     meta.sync_meta_id, kind
                 )
             )
+        )
+        db.delete_audio_details(meta.sync_meta_id for meta in metas)
+        db.upsert_audio_details(
+            details
+            for meta in metas
+            if meta.audio
+            and (details := meta.audio.audio_details_db_params(meta.sync_meta_id))
+        )
+        db.delete_video_details(meta.sync_meta_id for meta in metas)
+        db.upsert_video_details(
+            video_details
+            for meta in metas
+            if meta.video
+            and (video_details := meta.video.video_details_db_params(meta.sync_meta_id))
+        )
+        db.delete_text_details(meta.sync_meta_id for meta in metas)
+        db.upsert_text_details(
+            details
+            for meta in metas
+            if meta.txt
+            and (details := meta.txt.text_details_db_params(meta.sync_meta_id))
         )
         db.delete_custom_meta_data(m.sync_meta_id for m in metas)
         db.upsert_custom_meta_data(
@@ -490,16 +806,53 @@ class SyncMeta:
 
 _RESOURCE_FILE_FIELDS = attrs.fields(ResourceFile)
 _IMAGE_RESOURCE_FILE_FIELDS = attrs.fields(ResourceFileImage)
+_AUDIO_RESOURCE_FILE_FIELDS = attrs.fields(ResourceFileAudio)
+_VIDEO_RESOURCE_FILE_FIELDS = attrs.fields(ResourceFileVideo)
+_TEXT_RESOURCE_FILE_FIELDS = attrs.fields(ResourceFileText)
 
 
 def _resource_file_filter(attribute: attrs.Attribute[Any], value: Any) -> bool:
-    return attribute not in (
-        _RESOURCE_FILE_FIELDS._is_in_sync,
-        _IMAGE_RESOURCE_FILE_FIELDS._is_in_sync,
-    ) and (
+    return (
         attribute
-        not in (_IMAGE_RESOURCE_FILE_FIELDS.width, _IMAGE_RESOURCE_FILE_FIELDS.height)
-        or value is not None
+        not in (
+            _RESOURCE_FILE_FIELDS._is_in_sync,
+            _IMAGE_RESOURCE_FILE_FIELDS._is_in_sync,
+            _AUDIO_RESOURCE_FILE_FIELDS._is_in_sync,
+            _VIDEO_RESOURCE_FILE_FIELDS._is_in_sync,
+            _TEXT_RESOURCE_FILE_FIELDS._is_in_sync,
+        )
+        and (
+            attribute
+            not in (
+                _IMAGE_RESOURCE_FILE_FIELDS.width,
+                _IMAGE_RESOURCE_FILE_FIELDS.height,
+            )
+            or value is not None
+        )
+        and (
+            attribute
+            not in (
+                _AUDIO_RESOURCE_FILE_FIELDS.duration,
+                _AUDIO_RESOURCE_FILE_FIELDS.codec,
+            )
+            or value is not None
+        )
+        and (
+            attribute
+            not in (
+                _VIDEO_RESOURCE_FILE_FIELDS.duration,
+                _VIDEO_RESOURCE_FILE_FIELDS.codec,
+            )
+            or value is not None
+        )
+        and (
+            attribute
+            not in (
+                _TEXT_RESOURCE_FILE_FIELDS.encoding,
+                _TEXT_RESOURCE_FILE_FIELDS.newline,
+            )
+            or value is not None
+        )
     )
 
 
@@ -515,6 +868,11 @@ class SyncMetaEncoder(json.JSONEncoder):
     def default(self, o: Any) -> Any:
         if isinstance(o, Resource):
             dct = attrs.asdict(o.file, filter=_resource_file_filter) if o.file else {}
+            if isinstance(o.file, ResourceFileText):
+                if o.file.encoding is not None:
+                    dct["encoding"] = o.file.encoding.value
+                if o.file.newline is not None:
+                    dct["newline"] = o.file.newline.value
             dct["status"] = o.status
             return dct
         if isinstance(o, MetaTags):
