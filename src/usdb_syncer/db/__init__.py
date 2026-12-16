@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 # https://www.sqlite.org/limits.html
 _SQL_VARIABLES_LIMIT = 32766
@@ -972,6 +972,33 @@ class ImageDimensionsParams:
     height: int
 
 
+@attrs.define(frozen=True, slots=False)
+class AudioDetailsParams:
+    """Duration and codec of an audio resource."""
+
+    sync_meta_id: SyncMetaId
+    duration: float
+    codec: str
+
+
+@attrs.define(frozen=True, slots=False)
+class VideoDetailsParams:
+    """Duration and codec of a video resource."""
+
+    sync_meta_id: SyncMetaId
+    duration: float
+    codec: str
+
+
+@attrs.define(frozen=True, slots=False)
+class TextDetailsParams:
+    """Encoding and line ending of a text resource."""
+
+    sync_meta_id: SyncMetaId
+    encoding: str
+    newline: str
+
+
 def delete_resources(ids: Iterable[tuple[SyncMetaId, ResourceKind]]) -> None:
     for batch in batched(ids, _SQL_SMALLER_THAN_EXPRESSION_TREE):
         if not batch:
@@ -1002,6 +1029,69 @@ def delete_image_dimensions(sync_meta_ids: Iterable[SyncMetaId]) -> None:
 def upsert_image_dimensions(params: Iterable[ImageDimensionsParams]) -> None:
     stmt = Sql.UPSERT_IMAGE_DIMENSIONS.text()
     _DbState.connection().executemany(stmt, (p.__dict__ for p in params))
+
+
+def delete_audio_details(sync_meta_ids: Iterable[SyncMetaId]) -> None:
+    for batch in batched(sync_meta_ids, _SQL_VARIABLES_LIMIT):
+        if not batch:
+            continue
+        placeholders = ", ".join("?" for _ in batch)
+        _DbState.connection().execute(
+            f"DELETE FROM audio_details WHERE sync_meta_id IN ({placeholders})",
+            tuple(map(int, batch)),
+        )
+
+
+def upsert_audio_details(params: Iterable[AudioDetailsParams]) -> None:
+    _DbState.connection().executemany(
+        "INSERT INTO audio_details(sync_meta_id, kind, duration, codec) "
+        "VALUES (?, 'audio', ?, ?) "
+        "ON CONFLICT (sync_meta_id, kind) DO UPDATE "
+        "SET duration = excluded.duration, codec = excluded.codec",
+        ((p.sync_meta_id, p.duration, p.codec) for p in params),
+    )
+
+
+def delete_video_details(sync_meta_ids: Iterable[SyncMetaId]) -> None:
+    for batch in batched(sync_meta_ids, _SQL_VARIABLES_LIMIT):
+        if not batch:
+            continue
+        placeholders = ", ".join("?" for _ in batch)
+        _DbState.connection().execute(
+            f"DELETE FROM video_details WHERE sync_meta_id IN ({placeholders})",
+            tuple(map(int, batch)),
+        )
+
+
+def upsert_video_details(params: Iterable[VideoDetailsParams]) -> None:
+    _DbState.connection().executemany(
+        "INSERT INTO video_details(sync_meta_id, kind, duration, codec) "
+        "VALUES (?, 'video', ?, ?) "
+        "ON CONFLICT (sync_meta_id, kind) DO UPDATE "
+        "SET duration = excluded.duration, codec = excluded.codec",
+        ((p.sync_meta_id, p.duration, p.codec) for p in params),
+    )
+
+
+def delete_text_details(sync_meta_ids: Iterable[SyncMetaId]) -> None:
+    for batch in batched(sync_meta_ids, _SQL_VARIABLES_LIMIT):
+        if not batch:
+            continue
+        placeholders = ", ".join("?" for _ in batch)
+        _DbState.connection().execute(
+            f"DELETE FROM text_details WHERE sync_meta_id IN ({placeholders})",
+            tuple(map(int, batch)),
+        )
+
+
+def upsert_text_details(params: Iterable[TextDetailsParams]) -> None:
+    _DbState.connection().executemany(
+        "INSERT INTO text_details(sync_meta_id, kind, encoding, newline) "
+        "VALUES (?, 'txt', ?, ?) "
+        "ON CONFLICT (sync_meta_id, kind) DO UPDATE "
+        "SET encoding = excluded.encoding, newline = excluded.newline",
+        ((p.sync_meta_id, p.encoding, p.newline) for p in params),
+    )
 
 
 # Discord webhook

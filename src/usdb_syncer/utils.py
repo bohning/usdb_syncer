@@ -3,6 +3,7 @@
 import datetime
 import functools
 import itertools
+import json
 import os
 import re
 import shutil
@@ -381,6 +382,45 @@ def get_media_duration(path: Path) -> float:
         env=subprocessing.get_env_clean(),
     )
     return float(result.stdout)
+
+
+def get_audio_details(path: Path) -> tuple[float, str] | None:
+    return _get_media_details(path, "a:0")
+
+
+def get_video_details(path: Path) -> tuple[float, str] | None:
+    return _get_media_details(path, "v:0")
+
+
+def _get_media_details(path: Path, stream_selector: str) -> tuple[float, str] | None:
+    if not ffmpeg_is_available():
+        return None
+
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            stream_selector,
+            "-show_entries",
+            "format=duration:stream=codec_name",
+            "-of",
+            "json",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=subprocessing.get_env_clean(),
+    )
+    details = json.loads(result.stdout)
+    duration = details.get("format", {}).get("duration")
+    streams = details.get("streams", [])
+    codec = streams[0].get("codec_name") if streams else None
+    if duration is None or codec is None:
+        return None
+    return float(duration), codec
 
 
 def ffmpeg_is_available() -> bool:

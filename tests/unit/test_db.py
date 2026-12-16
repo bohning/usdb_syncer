@@ -8,10 +8,20 @@ from pathlib import Path
 import attrs
 import pytest
 
-from usdb_syncer import SongId, SyncMetaId, db
+from usdb_syncer import SongId, SyncMetaId, db, settings
 from usdb_syncer.db import JobStatus
 from usdb_syncer.meta_tags import MetaTags
-from usdb_syncer.sync_meta import Resource, ResourceFileImage, SyncMeta
+from usdb_syncer.sync_meta import (
+    AudioResource,
+    Resource,
+    ResourceFileAudio,
+    ResourceFileImage,
+    ResourceFileText,
+    ResourceFileVideo,
+    SyncMeta,
+    TextResource,
+    VideoResource,
+)
 from usdb_syncer.usdb_song import UsdbSong
 
 PERFORMANCE_TEST_ITEM_COUNT = 100000
@@ -80,6 +90,128 @@ def test_persisting_image_dimensions(song: UsdbSong) -> None:
     assert db_song.sync_meta.cover.file.height == 480
     assert image_rows == [("cover", 640, 480)]
     assert cleared_image_rows == []
+
+
+def test_persisting_audio_details(song: UsdbSong) -> None:
+    assert song.sync_meta
+    song.sync_meta.audio = Resource(
+        JobStatus.SUCCESS,
+        ResourceFileAudio(
+            "audio.mp3",
+            0,
+            "https://example.com/audio.mp3",
+            duration=123.45,
+            codec="mp3",
+        ),
+    )
+    with db.managed_connection(":memory:"):
+        song.upsert()
+        db.reset_active_sync_metas(Path("C:"))
+        row = db.get_in_folder(song.sync_meta.path.parent)[0]
+        loaded = SyncMeta.from_db_row(row)
+        song_row = db.get_usdb_song(song.song_id)
+        assert song_row
+        loaded_song = UsdbSong.from_db_row(song.song_id, song_row)
+        details = (
+            db._DbState.connection()
+            .execute("SELECT duration, codec FROM audio_details")
+            .fetchall()
+        )
+        song.sync_meta.audio = Resource(
+            JobStatus.SUCCESS,
+            ResourceFileAudio("audio.mp3", 0, "https://example.com/audio.mp3"),
+        )
+        song.upsert()
+        cleared_details = (
+            db._DbState.connection()
+            .execute("SELECT duration, codec FROM audio_details")
+            .fetchall()
+        )
+
+    assert loaded.audio and isinstance(loaded.audio, AudioResource)
+    assert loaded.audio.file and isinstance(loaded.audio.file, ResourceFileAudio)
+    assert loaded.audio.file.duration == 123.45
+    assert loaded.audio.file.codec == "mp3"
+    assert loaded_song.sync_meta and loaded_song.sync_meta.audio
+    assert isinstance(loaded_song.sync_meta.audio.file, ResourceFileAudio)
+    assert loaded_song.sync_meta.audio.file.duration == 123.45
+    assert loaded_song.sync_meta.audio.file.codec == "mp3"
+    assert details == [(123.45, "mp3")]
+    assert cleared_details == []
+
+
+def test_persisting_video_details(song: UsdbSong) -> None:
+    assert song.sync_meta
+    song.sync_meta.video = Resource(
+        JobStatus.SUCCESS,
+        ResourceFileVideo(
+            "video.mp4",
+            0,
+            "https://example.com/video.mp4",
+            duration=123.45,
+            codec="h264",
+        ),
+    )
+    with db.managed_connection(":memory:"):
+        song.upsert()
+        db.reset_active_sync_metas(Path("C:"))
+        row = db.get_in_folder(song.sync_meta.path.parent)[0]
+        loaded = SyncMeta.from_db_row(row)
+        song_row = db.get_usdb_song(song.song_id)
+        assert song_row
+        loaded_song = UsdbSong.from_db_row(song.song_id, song_row)
+        details = (
+            db._DbState.connection()
+            .execute("SELECT duration, codec FROM video_details")
+            .fetchall()
+        )
+
+    assert loaded.video and isinstance(loaded.video, VideoResource)
+    assert loaded.video.file and isinstance(loaded.video.file, ResourceFileVideo)
+    assert loaded.video.file.duration == 123.45
+    assert loaded.video.file.codec == "h264"
+    assert loaded_song.sync_meta and loaded_song.sync_meta.video
+    assert isinstance(loaded_song.sync_meta.video.file, ResourceFileVideo)
+    assert loaded_song.sync_meta.video.file.duration == 123.45
+    assert loaded_song.sync_meta.video.file.codec == "h264"
+    assert details == [(123.45, "h264")]
+
+
+def test_persisting_text_details(song: UsdbSong) -> None:
+    assert song.sync_meta
+    song.sync_meta.txt = TextResource(
+        JobStatus.SUCCESS,
+        ResourceFileText(
+            "song.txt",
+            0,
+            "https://example.com/song.txt",
+            encoding=settings.Encoding.UTF_8,
+            newline=settings.Newline.CRLF,
+        ),
+    )
+    with db.managed_connection(":memory:"):
+        song.upsert()
+        db.reset_active_sync_metas(Path("C:"))
+        row = db.get_in_folder(song.sync_meta.path.parent)[0]
+        loaded = SyncMeta.from_db_row(row)
+        song_row = db.get_usdb_song(song.song_id)
+        assert song_row
+        loaded_song = UsdbSong.from_db_row(song.song_id, song_row)
+        details = (
+            db._DbState.connection()
+            .execute("SELECT encoding, newline FROM text_details")
+            .fetchall()
+        )
+
+    assert loaded.txt and isinstance(loaded.txt, TextResource)
+    assert loaded.txt.file and isinstance(loaded.txt.file, ResourceFileText)
+    assert loaded.txt.file.encoding is settings.Encoding.UTF_8
+    assert loaded.txt.file.newline is settings.Newline.CRLF
+    assert loaded_song.sync_meta and loaded_song.sync_meta.txt
+    assert isinstance(loaded_song.sync_meta.txt.file, ResourceFileText)
+    assert loaded_song.sync_meta.txt.file.encoding is settings.Encoding.UTF_8
+    assert loaded_song.sync_meta.txt.file.newline is settings.Newline.CRLF
+    assert details == [("utf_8", "\r\n")]
 
 
 def test_image_order_sorts_by_status_then_image_size(song: UsdbSong) -> None:
