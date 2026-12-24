@@ -11,7 +11,7 @@ import platformdirs
 from PySide6 import QtWidgets
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFileDialog, QWidget
 
-from usdb_syncer import SongId, events, path_template, separation, settings
+from usdb_syncer import SongId, events, path_template, separation, settings, utils
 from usdb_syncer.gui import gui_utils, icons, notification, theme
 from usdb_syncer.gui.forms.SettingsDialog import Ui_Dialog
 from usdb_syncer.path_template import PathTemplate
@@ -218,13 +218,10 @@ class SettingsDialog(Ui_Dialog, QDialog):
         if filename == "":
             return None
         path = Path(filename)
-        if path.suffix != ".app":
-            return path
-        if (
-            full_path := path.joinpath("Contents", "MacOS", app.executable_name())
-        ).exists():
-            return full_path
-        return None
+        if path.suffix == ".app" and utils.get_macos_bundle_executable(path) is None:
+            notification.error(f"Could not find the executable of '{path.name}'.")
+            return None
+        return path
 
     def _select_separation_executable(self) -> Path | None:
         filt = "*"

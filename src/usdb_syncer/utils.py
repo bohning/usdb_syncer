@@ -4,6 +4,7 @@ import datetime
 import functools
 import itertools
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -12,6 +13,7 @@ import time
 import unicodedata
 from pathlib import Path
 from typing import ClassVar
+from xml.parsers.expat import ExpatError
 
 import attrs
 import requests
@@ -414,11 +416,32 @@ def get_ffmpeg_version() -> str | None:
     return None
 
 
+def get_macos_bundle_executable(bundle: Path) -> Path | None:
+    """Return the executable of a .app bundle according to its Info.plist."""
+    contents = bundle / "Contents"
+    try:
+        with (contents / "Info.plist").open("rb") as file:
+            name = plistlib.load(file)["CFBundleExecutable"]
+        executable = contents / "MacOS" / name
+    except (OSError, ValueError, ExpatError, KeyError, TypeError) as error:
+        logger.debug(f"Failed to read executable from '{bundle}': {error!r}")
+        return None
+    return executable if executable.is_file() else None
+
+
 def open_external_app(app: settings.SupportedApps, path: Path) -> None:
     logger.debug(f"Starting {app} with '{path}'.")
     executable = settings.get_app_path(app)
     if executable is None:
         return
+    if executable.suffix == ".app":
+        bundle = executable
+        if (executable := get_macos_bundle_executable(bundle)) is None:
+            logger.error(
+                f"Failed to launch {app} from '{bundle!s}', no executable found. "
+                "Please check the executable path in the settings."
+            )
+            return
     if executable.suffix == ".jar":
         cmd = ["java", "-jar", str(executable), str(path)]
     else:
