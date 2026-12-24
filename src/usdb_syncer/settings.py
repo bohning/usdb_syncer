@@ -816,25 +816,6 @@ class SupportedApps(StrEnum):
             case _ as unreachable:
                 assert_never(unreachable)
 
-    def executable_name(self) -> str:
-        match self:
-            case SupportedApps.KAREDI:
-                return "Karedi"
-            case SupportedApps.PERFORMOUS:
-                return "performous"
-            case SupportedApps.TUNE_PERFECT:
-                return "tuneperfect"
-            case SupportedApps.ULTRASTAR_MANAGER:
-                return "UltraStar-Manager"
-            case SupportedApps.USDX:
-                return "ultrastardx"
-            case SupportedApps.VOCALUXE:
-                return "Vocaluxe"
-            case SupportedApps.YASS_RELOADED:
-                return "Yass-Reloaded"
-            case _ as unreachable:
-                assert_never(unreachable)
-
     def songpath_parameter(self) -> str:
         match self:
             case SupportedApps.KAREDI:
